@@ -1,0 +1,8 @@
+sdk.dir=/path/to/Android/Sdk
+GEMINI_MODEL=gemini-4-hydrogen
+DECEA_API_KEY=your_decea_api_key
+DECEA_API_PASS=your_decea_api_pass
+RELEASE_STORE_FILE=flight-logger-release.jks
+RELEASE_STORE_PASSWORD=your_store_password
+RELEASE_KEY_ALIAS=flightlogger
+RELEASE_KEY_PASSWORD=your_key_password
