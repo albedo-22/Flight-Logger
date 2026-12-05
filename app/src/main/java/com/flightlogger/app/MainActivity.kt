@@ -323,7 +323,6 @@ fun FlightLoggerRoot(vm: MainViewModel = viewModel()) {
             onBack = { selectedFlightId = null },
             onMarkCivRegistered = { vm.markAsCivRegistered(selectedFlight.id) },
             onUpdateFlight = { updated -> vm.updateExistingFlight(updated) },
-            onEnrichCivLogbook = { patch -> vm.enrichExistingCivFlight(selectedFlight.id, patch) },
             onDeleteFlight = {
                 vm.deleteExistingFlight(selectedFlight.id) {
                     selectedFlightId = null

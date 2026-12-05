@@ -57,7 +57,6 @@ import com.flightlogger.app.domain.logic.FlightTimeCalculator
 import com.flightlogger.app.domain.model.DurationOriginFormat
 import com.flightlogger.app.domain.model.FlightRecord
 import com.flightlogger.app.domain.model.FlightSource
-import com.flightlogger.app.domain.model.LogbookEnrichmentPatch
 import com.flightlogger.app.ui.DeceaPairResult
 import com.flightlogger.app.ui.components.CivStatusBadge
 import com.flightlogger.app.ui.components.DualDurationTextField
@@ -82,7 +81,6 @@ fun FlightDetailScreen(
     onBack: () -> Unit,
     onMarkCivRegistered: () -> Unit,
     onUpdateFlight: (FlightRecord) -> Unit,
-    onEnrichCivLogbook: (LogbookEnrichmentPatch) -> Unit,
     onDeleteFlight: () -> Unit,
     onRecalculateLocally: (FlightRecord, String?, String?) -> FlightRecord,
     onFetchDeceaPair: suspend (String, String, String) -> DeceaPairResult
@@ -122,7 +120,7 @@ fun FlightDetailScreen(
             )
         },
         floatingActionButton = {
-            if (!isEditing && !flight.isSimulatorOnly()) {
+            if (!isEditing && !flight.isCivRegistered && !flight.isSimulatorOnly()) {
                 FloatingActionButton(
                     onClick = { isEditing = true },
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -130,23 +128,13 @@ fun FlightDetailScreen(
                 ) {
                     Icon(
                         Icons.Default.Edit,
-                        contentDescription = if (flight.isCivRegistered) "Editar dados do diário" else "Editar voo"
+                        contentDescription = "Editar voo"
                     )
                 }
             }
         }
     ) { innerPadding ->
-        if (isEditing && flight.isCivRegistered) {
-            LogbookOnlyEditBody(
-                flight = flight,
-                onCancel = { isEditing = false },
-                onSave = { patch ->
-                    onEnrichCivLogbook(patch)
-                    isEditing = false
-                },
-                modifier = Modifier.padding(innerPadding)
-            )
-        } else if (isEditing && !flight.isCivRegistered) {
+        if (isEditing && !flight.isCivRegistered) {
             FlightEditBody(
                 initial = flight,
                 onCancel = { isEditing = false },
@@ -180,7 +168,7 @@ fun FlightDetailScreen(
                             Icon(Icons.Default.Lock, contentDescription = null, tint = flightColors.onSuccessContainer)
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = "Registro cadastrado na CIV (${flight.civRegisteredAt ?: "ANAC"}). Somente leitura — não pode mais ser editado.",
+                                text = "Registro cadastrado na CIV (${flight.civRegisteredAt ?: "ANAC"}). Somente leitura — alterações só ocorrem via vínculo por foto do diário ou reimportação do XLT.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = flightColors.onSuccessContainer,
                                 fontWeight = FontWeight.Medium
@@ -828,287 +816,6 @@ private fun FlightEditBody(
                 Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text("Salvar")
-            }
-        }
-    }
-}
-
-@Composable
-private fun LogbookOnlyEditBody(
-    flight: FlightRecord,
-    onCancel: () -> Unit,
-    onSave: (LogbookEnrichmentPatch) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    var patch by remember(flight.id) { mutableStateOf(flight.toLogbookEnrichmentPatch()) }
-    var pobText by remember(flight.id) { mutableStateOf(patch.pob?.toString().orEmpty()) }
-    var cyclesText by remember(flight.id) { mutableStateOf(patch.cycles?.toString().orEmpty()) }
-    var lineNumText by remember(flight.id) { mutableStateOf(patch.logbookLineNumber?.toString().orEmpty()) }
-    var maintNextAtText by remember(flight.id) {
-        mutableStateOf(patch.maintenanceNextAtHours?.let { String.format(Locale.US, "%.1f", it) }.orEmpty())
-    }
-    var maintRemText by remember(flight.id) {
-        mutableStateOf(patch.maintenanceRemainingHours?.let { String.format(Locale.US, "%.1f", it) }.orEmpty())
-    }
-
-    val flightColors = LocalFlightColors.current
-    Column(
-        modifier = modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Card(
-            colors = CardDefaults.cardColors(containerColor = flightColors.successContainer),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        Icons.Default.Lock,
-                        contentDescription = null,
-                        tint = flightColors.onSuccessContainer,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "Dados oficiais da CIV (inalteráveis)",
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
-                        color = flightColors.onSuccessContainer
-                    )
-                }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${formatIsoDateBr(flight.date)} · ${flight.aircraftRegistration} (${flight.aircraftModel}) · ${flight.originIcao} → ${flight.destinationIcao} · Total ${FlightTimeCalculator.formatMinutesToHhmm(flight.effectiveTotalMinutes())} · ${flight.roleName}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = flightColors.onSuccessContainer
-                )
-            }
-        }
-
-        Text(
-            text = "Campos exclusivos do Diário de Bordo",
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold
-        )
-
-        FormSectionLabel("Horários (UTC)")
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            UtcClockTimeTextField(
-                value = patch.engineStartUtc.orEmpty(),
-                onValueChange = { patch = patch.copy(engineStartUtc = it) },
-                label = "Acionamento",
-                modifier = Modifier.weight(1f)
-            )
-            UtcClockTimeTextField(
-                value = patch.takeoffUtc.orEmpty(),
-                onValueChange = { patch = patch.copy(takeoffUtc = it) },
-                label = "Decolagem",
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            UtcClockTimeTextField(
-                value = patch.landingUtc.orEmpty(),
-                onValueChange = { patch = patch.copy(landingUtc = it) },
-                label = "Pouso",
-                modifier = Modifier.weight(1f)
-            )
-            UtcClockTimeTextField(
-                value = patch.engineCutoffUtc.orEmpty(),
-                onValueChange = { patch = patch.copy(engineCutoffUtc = it) },
-                label = "Corte",
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        FormSectionLabel("Operação")
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FlightTextField(
-                value = patch.fuelTotal.orEmpty(),
-                onValueChange = { patch = patch.copy(fuelTotal = it) },
-                label = "Combustível",
-                modifier = Modifier.weight(1f)
-            )
-            FlightTextField(
-                value = patch.cargo.orEmpty(),
-                onValueChange = { patch = patch.copy(cargo = it) },
-                label = "Carga",
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FlightTextField(
-                value = pobText,
-                onValueChange = {
-                    pobText = it
-                    patch = patch.copy(pob = it.toIntOrNull())
-                },
-                label = "POB",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f)
-            )
-            FlightTextField(
-                value = cyclesText,
-                onValueChange = {
-                    cyclesText = it
-                    patch = patch.copy(cycles = it.toIntOrNull())
-                },
-                label = "Ciclos",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FlightTextField(
-                value = patch.natureza.orEmpty(),
-                onValueChange = { patch = patch.copy(natureza = it) },
-                label = "Natureza",
-                modifier = Modifier.weight(1f)
-            )
-            FlightTextField(
-                value = patch.pilotCanac.orEmpty(),
-                onValueChange = { patch = patch.copy(pilotCanac = it) },
-                label = "CANAC",
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        FormSectionLabel("Diário de Bordo")
-
-        FlightTextField(
-            value = patch.logbookNumber.orEmpty(),
-            onValueChange = { patch = patch.copy(logbookNumber = it) },
-            label = "Diário Nº",
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FlightTextField(
-                value = patch.logbookPageNumber.orEmpty(),
-                onValueChange = { patch = patch.copy(logbookPageNumber = it) },
-                label = "Página",
-                modifier = Modifier.weight(1f)
-            )
-            FlightTextField(
-                value = lineNumText,
-                onValueChange = {
-                    val digits = it.filter { ch -> ch.isDigit() }
-                    lineNumText = digits
-                    patch = patch.copy(logbookLineNumber = digits.toIntOrNull())
-                },
-                label = "Linha",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        FormSectionLabel("Manutenção")
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FlightTextField(
-                value = patch.maintenanceNextType.orEmpty(),
-                onValueChange = { patch = patch.copy(maintenanceNextType = it) },
-                label = "Próx. Manut.",
-                modifier = Modifier.weight(1f)
-            )
-            FlightTextField(
-                value = maintNextAtText,
-                onValueChange = {
-                    maintNextAtText = it
-                    patch = patch.copy(maintenanceNextAtHours = it.replace(",", ".").toDoubleOrNull())
-                },
-                label = "Célula Próx. (H)",
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        FlightTextField(
-            value = maintRemText,
-            onValueChange = {
-                maintRemText = it
-                patch = patch.copy(maintenanceRemainingHours = it.replace(",", ".").toDoubleOrNull())
-            },
-            label = "Manut. Disponível (H)",
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        FormSectionLabel("Aeronave")
-
-        FlightTextField(
-            value = patch.aircraftManufacturer.orEmpty(),
-            onValueChange = { patch = patch.copy(aircraftManufacturer = it) },
-            label = "Fabricante",
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            FlightTextField(
-                value = patch.aircraftSerialNumber.orEmpty(),
-                onValueChange = { patch = patch.copy(aircraftSerialNumber = it) },
-                label = "Nº de Série",
-                modifier = Modifier.weight(1f)
-            )
-            FlightTextField(
-                value = patch.aircraftCategory.orEmpty(),
-                onValueChange = { patch = patch.copy(aircraftCategory = it) },
-                label = "Cat. Reg.",
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        FlightTextField(
-            value = patch.occurrencesNote.orEmpty(),
-            onValueChange = { patch = patch.copy(occurrencesNote = it) },
-            label = "Ocorrência(s)",
-            singleLine = false,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedButton(onClick = onCancel, modifier = Modifier.weight(1f)) {
-                Text("Cancelar")
-            }
-            Button(
-                onClick = { onSave(patch) },
-                modifier = Modifier.weight(1f)
-            ) {
-                Icon(Icons.Default.Save, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Salvar Diário")
             }
         }
     }

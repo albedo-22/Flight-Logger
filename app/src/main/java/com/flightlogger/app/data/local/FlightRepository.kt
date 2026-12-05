@@ -437,24 +437,6 @@ class FlightRepository(
         _flights.value = readAllFlightsInternal()
     }
 
-    /**
-     * Updates EXCLUSIVELY logbook-only fields for a CIV-registered flight.
-     * Official CIV columns are NEVER included in ContentValues, guaranteeing immutability.
-     */
-    suspend fun enrichCivFlightLogbookFields(flightId: Long, patch: LogbookEnrichmentPatch) =
-        withContext(Dispatchers.IO) {
-            val db = dbHelper.writableDatabase
-            getFlightByIdInternal(db, flightId)
-                ?: throw IllegalArgumentException("Voo não encontrado.")
-            db.update(
-                FlightDatabaseHelper.TABLE_FLIGHTS,
-                toEnrichmentContentValues(patch),
-                "id = ?",
-                arrayOf(flightId.toString())
-            )
-            _flights.value = readAllFlightsInternal()
-        }
-
     suspend fun applyReviewActions(
         toInsert: List<FlightRecord>,
         toEnrich: List<Pair<Long, LogbookEnrichmentPatch>>

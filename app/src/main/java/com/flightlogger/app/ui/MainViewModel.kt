@@ -35,7 +35,6 @@ import com.flightlogger.app.domain.model.FlightRecord
 import com.flightlogger.app.domain.model.FlightRule
 import com.flightlogger.app.domain.model.FlightSource
 import com.flightlogger.app.domain.model.IfrFilterType
-import com.flightlogger.app.domain.model.LogbookEnrichmentPatch
 import com.flightlogger.app.domain.model.PeriodFilterType
 import com.flightlogger.app.domain.model.ThemeMode
 import com.flightlogger.app.domain.model.VorCheckRecord
@@ -719,23 +718,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val alerts = AircraftHealthEvaluator.buildAlertItems(statuses)
         if (alerts.isNotEmpty()) {
             AircraftAlertNotificationHelper.notifyAlerts(app, alerts)
-        }
-    }
-
-    fun enrichExistingCivFlight(
-        flightId: Long,
-        patch: LogbookEnrichmentPatch,
-        onSuccess: () -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            try {
-                repository.enrichCivFlightLogbookFields(flightId, patch)
-                triggerImmediateAircraftAlerts()
-                _snackbarMessage.value = "Dados do diário atualizados (campos da CIV mantidos intactos)."
-                onSuccess()
-            } catch (e: Exception) {
-                _snackbarMessage.value = e.localizedMessage ?: "Erro ao complementar dados do diário."
-            }
         }
     }
 
