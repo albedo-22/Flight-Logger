@@ -307,6 +307,65 @@ class FlightRepository(
             inserted
         }
 
+    data class CivReconciliationApplyResult(
+        val deletedCount: Int,
+        val mergedCount: Int,
+        val insertedCount: Int
+    )
+
+    suspend fun applyCivReconciliation(
+        deleteIds: List<Long>,
+        updateMergedRecords: List<FlightRecord>,
+        insertRecords: List<FlightRecord>
+    ): CivReconciliationApplyResult = withContext(Dispatchers.IO) {
+        if (_settings.value.canac.isBlank()) {
+            throw IllegalStateException("Configure seu CANAC antes de importar voos da CIV.")
+        }
+        val db = dbHelper.writableDatabase
+        var deletedCount = 0
+        var mergedCount = 0
+        var insertedCount = 0
+        db.beginTransaction()
+        try {
+            for (id in deleteIds.distinct()) {
+                deletedCount += db.delete(
+                    FlightDatabaseHelper.TABLE_FLIGHTS,
+                    "id = ?",
+                    arrayOf(id.toString())
+                )
+            }
+            for (merged in updateMergedRecords) {
+                val normalized = merged.copy(
+                    aircraftRegistrationNormalized = DuplicateDetector.normalizeRegistration(merged.aircraftRegistration)
+                )
+                val rows = db.update(
+                    FlightDatabaseHelper.TABLE_FLIGHTS,
+                    toContentValues(normalized),
+                    "id = ?",
+                    arrayOf(merged.id.toString())
+                )
+                if (rows > 0) mergedCount++
+            }
+            for (record in insertRecords) {
+                val normalized = record.copy(
+                    id = 0L,
+                    aircraftRegistrationNormalized = DuplicateDetector.normalizeRegistration(record.aircraftRegistration)
+                )
+                val newId = db.insert(FlightDatabaseHelper.TABLE_FLIGHTS, null, toContentValues(normalized))
+                if (newId > 0) insertedCount++
+            }
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+        _flights.value = readAllFlightsInternal()
+        CivReconciliationApplyResult(
+            deletedCount = deletedCount,
+            mergedCount = mergedCount,
+            insertedCount = insertedCount
+        )
+    }
+
     suspend fun importCivFlights(parsedRecords: List<FlightRecord>): Pair<Int, Int> =
         withContext(Dispatchers.IO) {
             if (_settings.value.canac.isBlank()) {

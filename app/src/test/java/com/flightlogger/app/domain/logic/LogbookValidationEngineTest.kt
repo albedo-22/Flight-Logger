@@ -155,4 +155,47 @@ class LogbookValidationEngineTest {
         assertEquals(1, exactWarnings.size)
         assertEquals("TOTAL", exactWarnings.single().field)
     }
+
+    @Test
+    fun newFlightValidationDetectsLogbookDecimalDivergenceEvenWhenMinutesHoldExactClockTime() {
+        val matchingRecord = FlightRecord(
+            source = FlightSource.LOGBOOK_PHOTO,
+            isCivRegistered = false,
+            date = "2026-11-30",
+            aircraftRegistration = "PR-AIM",
+            aircraftRegistrationNormalized = "PRAIM",
+            aircraftModel = "SR22",
+            originIcao = "SITA",
+            destinationIcao = "SI9J",
+            engineStartUtc = "16:47",
+            takeoffUtc = "16:57",
+            landingUtc = "17:23",
+            engineCutoffUtc = "17:25",
+            dayDuration = DurationValue(38, 0.6, DurationOriginFormat.DECIMAL),
+            nightDuration = DurationValue(0, 0.0, DurationOriginFormat.CALCULATED),
+            vfrDuration = DurationValue(38, 0.6, DurationOriginFormat.DECIMAL),
+            ifrRealDuration = DurationValue(0, 0.0, DurationOriginFormat.CALCULATED),
+            totalDuration = DurationValue(38, 0.6, DurationOriginFormat.DECIMAL),
+            roleName = "Piloto em Comando"
+        )
+        assertTrue(
+            LogbookValidationEngine.validateNewFlight(
+                record = matchingRecord,
+                calculationBase = CalculationBase.ENGINE_START_TO_CUTOFF,
+                deceaOriginSunriseUtc = "08:30",
+                deceaDestSunsetUtc = "21:10"
+            ).isEmpty()
+        )
+
+        val divergentRecord = matchingRecord.copy(
+            totalDuration = DurationValue(38, 0.8, DurationOriginFormat.DECIMAL)
+        )
+        val warnings = LogbookValidationEngine.validateNewFlight(
+            record = divergentRecord,
+            calculationBase = CalculationBase.ENGINE_START_TO_CUTOFF,
+            deceaOriginSunriseUtc = "08:30",
+            deceaDestSunsetUtc = "21:10"
+        )
+        assertTrue(warnings.any { it.field == "TOTAL" && it.isCritical })
+    }
 }

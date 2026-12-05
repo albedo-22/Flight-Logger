@@ -180,7 +180,7 @@ object DuplicateDetector {
         return toInsert
     }
 
-    private fun civSignature(rec: FlightRecord): String {
+    fun civSignature(rec: FlightRecord): String {
         return listOf(
             rec.date,
             normalizeRegistration(rec.aircraftRegistration),
@@ -196,6 +196,23 @@ object DuplicateDetector {
             rec.landings,
             rec.observations.orEmpty().trim(),
             rec.civRegisteredAt.orEmpty().trim()
+        ).joinToString("|")
+    }
+
+    fun civSignatureWithoutTimestamp(rec: FlightRecord): String {
+        return listOf(
+            rec.date,
+            normalizeRegistration(rec.aircraftRegistration),
+            rec.originIcao.trim().uppercase(Locale.US),
+            rec.destinationIcao.trim().uppercase(Locale.US),
+            rec.roleName.trim(),
+            rec.dayDuration.minutes ?: 0,
+            rec.nightDuration.minutes ?: 0,
+            rec.navigationDuration.minutes ?: 0,
+            rec.ifrRealDuration.minutes ?: 0,
+            rec.ifrHoodDuration.minutes ?: 0,
+            rec.simulatorDuration.minutes ?: 0,
+            rec.landings
         ).joinToString("|")
     }
 }

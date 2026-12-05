@@ -18,6 +18,8 @@ import com.flightlogger.app.data.remote.ReviewFlightCandidate
 import com.flightlogger.app.data.remote.ReviewVorCheckDraft
 import com.flightlogger.app.domain.logic.AircraftHealthEvaluator
 import com.flightlogger.app.domain.logic.AnacCivXltParser
+import com.flightlogger.app.domain.logic.CivReconciliationPlan
+import com.flightlogger.app.domain.logic.CivXltReconciler
 import com.flightlogger.app.domain.logic.DashboardAggregator
 import com.flightlogger.app.domain.logic.DuplicateDetector
 import com.flightlogger.app.domain.logic.FlightTimeCalculator
@@ -38,6 +40,8 @@ import com.flightlogger.app.domain.model.PeriodFilterType
 import com.flightlogger.app.domain.model.ThemeMode
 import com.flightlogger.app.domain.model.VorCheckRecord
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -75,6 +79,13 @@ enum class DrivePendingOperation {
     UPLOAD_BACKUP,
     LIST_BACKUPS
 }
+
+data class DeceaPairResult(
+    val sunriseUtc: String?,
+    val sunsetUtc: String?,
+    val navigationMiles: Double?,
+    val note: String?
+)
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -119,6 +130,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _reviewState = MutableStateFlow<ReviewUiState>(ReviewUiState.Idle)
     val reviewState: StateFlow<ReviewUiState> = _reviewState.asStateFlow()
 
+    private val _civReconciliationPlan = MutableStateFlow<CivReconciliationPlan?>(null)
+    val civReconciliationPlan: StateFlow<CivReconciliationPlan?> = _civReconciliationPlan.asStateFlow()
+
     private val _snackbarMessage = MutableStateFlow<String?>(null)
     val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
 
@@ -133,6 +147,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private var pendingDriveOperation: DrivePendingOperation? = null
     private var lastDriveAccessToken: String? = null
+    private val reviewDeceaJobs = mutableMapOf<Int, Job>()
+    private val isoDateRegex = Regex("^\\d{4}-\\d{2}-\\d{2}$")
+
+    private fun cancelReviewDeceaJobs() {
+        reviewDeceaJobs.values.forEach { it.cancel() }
+        reviewDeceaJobs.clear()
+    }
 
     fun clearSnackbar() {
         _snackbarMessage.value = null
@@ -210,6 +231,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _snackbarMessage.value = "Configure sua Gemini API Key nas Configurações antes de analisar fotos do diário."
             return
         }
+        cancelReviewDeceaJobs()
         viewModelScope.launch {
             val activeModel = currentSettings.geminiModel.trim().ifEmpty { BuildConfig.DEFAULT_GEMINI_MODEL }
             _reviewState.value = ReviewUiState.Analyzing("Lendo diário de bordo com $activeModel...")
@@ -247,6 +269,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _snackbarMessage.value = "Configure seu CANAC antes de lançar um voo."
             return
         }
+        cancelReviewDeceaJobs()
         val emptyRecord = FlightRecord(
             source = FlightSource.MANUAL,
             isCivRegistered = false,
@@ -280,9 +303,115 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateReviewCandidate(index: Int, updated: ReviewFlightCandidate) {
         val current = _reviewState.value as? ReviewUiState.Ready ?: return
         if (index !in current.candidates.indices) return
+        val prev = current.candidates[index]
+
+        var candidateToStore = updated
+        var shouldFetchDecea = false
+        var fetchDate = ""
+        var fetchOrigin = ""
+        var fetchDest = ""
+
+        if (updated.action != PhotoMatchAction.ENRICH_CIV) {
+            val prevRec = prev.record
+            val newRec = updated.record
+            val newDate = newRec.date.trim()
+            val newOrigin = newRec.originIcao.trim().uppercase()
+            val newDest = newRec.destinationIcao.trim().uppercase()
+
+            val localTriggerChanged =
+                prevRec.engineStartUtc != newRec.engineStartUtc ||
+                    prevRec.takeoffUtc != newRec.takeoffUtc ||
+                    prevRec.landingUtc != newRec.landingUtc ||
+                    prevRec.engineCutoffUtc != newRec.engineCutoffUtc ||
+                    prevRec.originIcao.trim().uppercase() != newOrigin ||
+                    prevRec.destinationIcao.trim().uppercase() != newDest ||
+                    prevRec.initialRule != newRec.initialRule ||
+                    prevRec.ruleTransitions != newRec.ruleTransitions
+
+            val deceaTriggerChanged =
+                prevRec.date.trim() != newDate ||
+                    prevRec.originIcao.trim().uppercase() != newOrigin ||
+                    prevRec.destinationIcao.trim().uppercase() != newDest ||
+                    (prevRec.isOtherCanacFlight && !newRec.isOtherCanacFlight)
+
+            val hasWrittenRulesFromPhoto = !current.isManualEntry &&
+                (hasPositiveDuration(updated.writtenTotals?.vfr) || hasPositiveDuration(updated.writtenTotals?.ifrReal))
+
+            if (localTriggerChanged) {
+                val recalculatedRec = applyLocalRecalculation(
+                    record = newRec,
+                    sunriseUtc = updated.deceaOriginSunriseUtc,
+                    sunsetUtc = updated.deceaDestSunsetUtc,
+                    writtenVfr = updated.writtenTotals?.vfr,
+                    writtenIfr = updated.writtenTotals?.ifrReal,
+                    hasWrittenRulesFromPhoto = hasWrittenRulesFromPhoto
+                )
+                candidateToStore = candidateToStore.copy(record = recalculatedRec)
+            }
+
+            if (newRec.isOtherCanacFlight) {
+                reviewDeceaJobs.remove(index)?.cancel()
+                candidateToStore = candidateToStore.copy(isFetchingDecea = false)
+            } else if (deceaTriggerChanged) {
+                reviewDeceaJobs.remove(index)?.cancel()
+                if (isoDateRegex.matches(newDate) && newOrigin.length >= 3 && newDest.length >= 3) {
+                    shouldFetchDecea = true
+                    fetchDate = newDate
+                    fetchOrigin = newOrigin
+                    fetchDest = newDest
+                    candidateToStore = candidateToStore.copy(isFetchingDecea = true)
+                } else {
+                    candidateToStore = candidateToStore.copy(
+                        deceaOriginSunriseUtc = null,
+                        deceaDestSunsetUtc = null,
+                        deceaLookupNote = null,
+                        isFetchingDecea = false
+                    )
+                }
+            }
+        }
+
         val mutable = current.candidates.toMutableList()
-        mutable[index] = revalidateCandidate(updated, current.isManualEntry)
+        mutable[index] = revalidateCandidate(candidateToStore, current.isManualEntry)
         _reviewState.value = current.copy(candidates = mutable)
+
+        if (shouldFetchDecea) {
+            reviewDeceaJobs[index] = viewModelScope.launch {
+                delay(450L)
+                val decea = fetchDeceaPair(fetchOrigin, fetchDest, fetchDate)
+                val latestState = _reviewState.value as? ReviewUiState.Ready ?: return@launch
+                val latestCand = latestState.candidates.getOrNull(index) ?: return@launch
+                val latestRec = latestCand.record
+                if (latestRec.date.trim() != fetchDate ||
+                    latestRec.originIcao.trim().uppercase() != fetchOrigin ||
+                    latestRec.destinationIcao.trim().uppercase() != fetchDest
+                ) {
+                    return@launch
+                }
+                val latestHasWrittenRules = !latestState.isManualEntry &&
+                    (hasPositiveDuration(latestCand.writtenTotals?.vfr) || hasPositiveDuration(latestCand.writtenTotals?.ifrReal))
+                val updatedWithDeceaRec = applyLocalRecalculation(
+                    record = latestRec,
+                    sunriseUtc = decea.sunriseUtc,
+                    sunsetUtc = decea.sunsetUtc,
+                    writtenVfr = latestCand.writtenTotals?.vfr,
+                    writtenIfr = latestCand.writtenTotals?.ifrReal,
+                    hasWrittenRulesFromPhoto = latestHasWrittenRules
+                ).let { rec ->
+                    if (decea.navigationMiles != null) rec.copy(navigationMiles = decea.navigationMiles) else rec
+                }
+                val updatedCand = latestCand.copy(
+                    record = updatedWithDeceaRec,
+                    deceaOriginSunriseUtc = decea.sunriseUtc,
+                    deceaDestSunsetUtc = decea.sunsetUtc,
+                    deceaLookupNote = decea.note,
+                    isFetchingDecea = false
+                )
+                val latestMutable = latestState.candidates.toMutableList()
+                latestMutable[index] = revalidateCandidate(updatedCand, latestState.isManualEntry)
+                _reviewState.value = latestState.copy(candidates = latestMutable)
+            }
+        }
     }
 
     private fun revalidateCandidate(
@@ -311,43 +440,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return cand.copy(validationWarnings = warnings)
     }
 
-    fun recalculateReviewCandidate(index: Int) {
-        val current = _reviewState.value as? ReviewUiState.Ready ?: return
-        val cand = current.candidates.getOrNull(index) ?: return
-        viewModelScope.launch {
-            val updated = recalculateFlightWithDeceaInternal(cand.record)
-            val newCand = cand.copy(
-                record = updated.first,
-                deceaOriginSunriseUtc = updated.second,
-                deceaDestSunsetUtc = updated.third,
-                deceaLookupNote = updated.fourth
-            )
-            updateReviewCandidate(index, newCand)
-            _snackbarMessage.value = updated.fourth ?: "Tempos e milhas recalculados via DECEA."
-        }
-    }
+    private fun hasPositiveDuration(d: DurationValue?): Boolean =
+        d != null && ((d.minutes ?: 0) > 0 || (d.originalDecimal ?: 0.0) > 0.0)
 
-    fun recalculateRuleTimesOnly(index: Int, record: FlightRecord) {
-        val current = _reviewState.value as? ReviewUiState.Ready ?: return
-        val cand = current.candidates.getOrNull(index) ?: return
-        val updatedRecord = applyRuleAndBaseCalculationsLocally(record)
-        updateReviewCandidate(index, cand.copy(record = updatedRecord))
-    }
-
-    private fun applyRuleAndBaseCalculationsLocally(record: FlightRecord): FlightRecord {
+    private fun applyLocalRecalculation(
+        record: FlightRecord,
+        sunriseUtc: String?,
+        sunsetUtc: String?,
+        writtenVfr: DurationValue?,
+        writtenIfr: DurationValue?,
+        hasWrittenRulesFromPhoto: Boolean
+    ): FlightRecord {
         val currentSettings = settings.value
+        val origin = record.originIcao.trim().uppercase()
+        val dest = record.destinationIcao.trim().uppercase()
         val start = FlightTimeCalculator.normalizeClockHhmm(record.engineStartUtc)
         val takeoff = FlightTimeCalculator.normalizeClockHhmm(record.takeoffUtc)
         val landing = FlightTimeCalculator.normalizeClockHhmm(record.landingUtc)
         val cutoff = FlightTimeCalculator.normalizeClockHhmm(record.engineCutoffUtc)
 
         val totalMin = FlightTimeCalculator.calculateTotalMinutes(start, cutoff)
-        val navMin = FlightTimeCalculator.calculateNavigationMinutes(
-            record.originIcao,
-            record.destinationIcao,
-            takeoff,
-            landing
-        )
+        val navMin = FlightTimeCalculator.calculateNavigationMinutes(origin, dest, takeoff, landing)
         val baseInterval = FlightTimeCalculator.selectBaseInterval(
             currentSettings.calculationBase,
             start,
@@ -355,50 +468,103 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             landing,
             cutoff
         )
+        val baseMin = baseInterval?.let { FlightTimeCalculator.durationMinutesUtc(it.first, it.second) }
+
+        val newTotal = if (totalMin != null) {
+            FlightTimeCalculator.updateDurationFromClockMinutes(totalMin, record.totalDuration)
+        } else {
+            record.totalDuration
+        }
+        val newNav = if (navMin != null) {
+            FlightTimeCalculator.calculatedDuration(navMin)
+        } else {
+            record.navigationDuration
+        }
+        val newMiles = if (origin.isNotEmpty() && origin == dest) 0.0 else record.navigationMiles
+
+        var newDay = record.dayDuration
+        var newNight = record.nightDuration
+        if (baseInterval != null && sunriseUtc != null && sunsetUtc != null) {
+            val split = FlightTimeCalculator.calculateDayNightMinutes(
+                baseInterval.first,
+                baseInterval.second,
+                sunriseUtc,
+                sunsetUtc
+            )
+            if (split != null) {
+                newDay = FlightTimeCalculator.updateDurationFromClockMinutes(split.first, record.dayDuration)
+                newNight = FlightTimeCalculator.updateDurationFromClockMinutes(split.second, record.nightDuration)
+            }
+        }
 
         var newVfr = record.vfrDuration
         var newIfrReal = record.ifrRealDuration
-        if (baseInterval != null) {
-            val split = FlightTimeCalculator.calculateVfrIfrMinutes(
+        if (hasWrittenRulesFromPhoto) {
+            val hasVfr = hasPositiveDuration(writtenVfr)
+            val hasIfr = hasPositiveDuration(writtenIfr)
+            when {
+                hasVfr && hasIfr -> {
+                    // Mixed flight with both VFR & IFR written on logbook: preserve written values
+                }
+                hasVfr && !hasIfr && baseMin != null -> {
+                    newVfr = FlightTimeCalculator.updateDurationFromClockMinutes(baseMin, record.vfrDuration)
+                    newIfrReal = FlightTimeCalculator.updateDurationFromClockMinutes(0, record.ifrRealDuration)
+                }
+                !hasVfr && hasIfr && baseMin != null -> {
+                    newVfr = FlightTimeCalculator.updateDurationFromClockMinutes(0, record.vfrDuration)
+                    newIfrReal = FlightTimeCalculator.updateDurationFromClockMinutes(baseMin, record.ifrRealDuration)
+                }
+            }
+        } else if (baseInterval != null) {
+            val ruleSplit = FlightTimeCalculator.calculateVfrIfrMinutes(
                 baseInterval.first,
                 baseInterval.second,
                 record.initialRule,
                 record.ruleTransitions
             )
-            if (split != null) {
-                newVfr = DurationValue(split.first, null, DurationOriginFormat.CALCULATED)
-                newIfrReal = DurationValue(split.second, null, DurationOriginFormat.CALCULATED)
+            if (ruleSplit != null) {
+                newVfr = FlightTimeCalculator.calculatedDuration(ruleSplit.first)
+                newIfrReal = FlightTimeCalculator.calculatedDuration(ruleSplit.second)
             }
         }
 
         return record.copy(
-            totalDuration = if (totalMin != null) DurationValue(totalMin, null, DurationOriginFormat.CALCULATED) else record.totalDuration,
-            navigationDuration = if (navMin != null) DurationValue(navMin, null, DurationOriginFormat.CALCULATED) else record.navigationDuration,
+            dayDuration = newDay,
+            nightDuration = newNight,
             vfrDuration = newVfr,
-            ifrRealDuration = newIfrReal
+            ifrRealDuration = newIfrReal,
+            totalDuration = newTotal,
+            navigationDuration = newNav,
+            navigationMiles = newMiles
         )
     }
 
-    suspend fun recalculateFlightWithDecea(record: FlightRecord): Pair<FlightRecord, String?> {
-        val res = recalculateFlightWithDeceaInternal(record)
-        return res.first to res.fourth
+    fun recalculateEditedFlightLocally(
+        record: FlightRecord,
+        sunriseUtc: String?,
+        sunsetUtc: String?
+    ): FlightRecord {
+        val isPhotoWithWrittenRules = record.source == FlightSource.LOGBOOK_PHOTO &&
+            (record.vfrDuration.originFormat != DurationOriginFormat.CALCULATED ||
+                record.ifrRealDuration.originFormat != DurationOriginFormat.CALCULATED)
+        return applyLocalRecalculation(
+            record = record,
+            sunriseUtc = sunriseUtc,
+            sunsetUtc = sunsetUtc,
+            writtenVfr = record.vfrDuration,
+            writtenIfr = record.ifrRealDuration,
+            hasWrittenRulesFromPhoto = isPhotoWithWrittenRules
+        )
     }
 
-    private data class Quad<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
-
-    private suspend fun recalculateFlightWithDeceaInternal(
-        record: FlightRecord
-    ): Quad<FlightRecord, String?, String?, String?> {
+    suspend fun fetchDeceaPair(
+        originIcao: String,
+        destinationIcao: String,
+        dateIso: String
+    ): DeceaPairResult {
         val currentSettings = settings.value
-        val origin = record.originIcao.trim().uppercase()
-        val dest = record.destinationIcao.trim().uppercase()
-        val dateIso = record.date
-
-        val start = FlightTimeCalculator.normalizeClockHhmm(record.engineStartUtc)
-        val takeoff = FlightTimeCalculator.normalizeClockHhmm(record.takeoffUtc)
-        val landing = FlightTimeCalculator.normalizeClockHhmm(record.landingUtc)
-        val cutoff = FlightTimeCalculator.normalizeClockHhmm(record.engineCutoffUtc)
-
+        val origin = originIcao.trim().uppercase()
+        val dest = destinationIcao.trim().uppercase()
         val origDecea = if (origin.length >= 3) {
             deceaApiClient.fetchAerodromeData(origin, dateIso, currentSettings.deceaApiKey, currentSettings.deceaApiPass)
         } else null
@@ -407,73 +573,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             else deceaApiClient.fetchAerodromeData(dest, dateIso, currentSettings.deceaApiKey, currentSettings.deceaApiPass)
         } else null
 
-        val baseInterval = FlightTimeCalculator.selectBaseInterval(
-            currentSettings.calculationBase, start, takeoff, landing, cutoff
-        )
-
-        val totalMin = FlightTimeCalculator.calculateTotalMinutes(start, cutoff)
-        val navMin = FlightTimeCalculator.calculateNavigationMinutes(origin, dest, takeoff, landing)
-
-        var dayDur = record.dayDuration
-        var nightDur = record.nightDuration
-        var note: String? = null
-
-        if (baseInterval != null && origDecea?.sunriseUtc != null && destDecea?.sunsetUtc != null) {
-            val split = FlightTimeCalculator.calculateDayNightMinutes(
-                baseInterval.first,
-                baseInterval.second,
-                origDecea.sunriseUtc,
-                destDecea.sunsetUtc
-            )
-            if (split != null) {
-                dayDur = DurationValue(split.first, null, DurationOriginFormat.CALCULATED)
-                nightDur = DurationValue(split.second, null, DurationOriginFormat.CALCULATED)
-            }
-        } else if (baseInterval != null) {
-            note = "DECEA sem nascer/pôr do sol para $origin/$dest; revise Diurno/Noturno manualmente."
-        }
-
-        var vfrDur = record.vfrDuration
-        var ifrRealDur = record.ifrRealDuration
-        if (baseInterval != null) {
-            val ruleSplit = FlightTimeCalculator.calculateVfrIfrMinutes(
-                baseInterval.first,
-                baseInterval.second,
-                record.initialRule,
-                record.ruleTransitions
-            )
-            if (ruleSplit != null) {
-                vfrDur = DurationValue(ruleSplit.first, null, DurationOriginFormat.CALCULATED)
-                ifrRealDur = DurationValue(ruleSplit.second, null, DurationOriginFormat.CALCULATED)
-            }
-        }
+        val note = if (origin.length >= 3 && dest.length >= 3 && (origDecea?.sunriseUtc == null || destDecea?.sunsetUtc == null)) {
+            "DECEA sem nascer/pôr do sol para $origin/$dest; revise Diurno/Noturno manualmente."
+        } else null
 
         val miles = if (origin.isNotEmpty() && origin == dest) {
             0.0
         } else if (origDecea?.lat != null && origDecea.lng != null && destDecea?.lat != null && destDecea.lng != null) {
             FlightTimeCalculator.calculateHaversineNm(origDecea.lat, origDecea.lng, destDecea.lat, destDecea.lng)
-        } else {
-            record.navigationMiles
-        }
+        } else null
 
-        val updated = record.copy(
-            originIcao = origin,
-            destinationIcao = dest,
-            aircraftRegistrationNormalized = DuplicateDetector.normalizeRegistration(record.aircraftRegistration),
-            engineStartUtc = start ?: record.engineStartUtc,
-            takeoffUtc = takeoff ?: record.takeoffUtc,
-            landingUtc = landing ?: record.landingUtc,
-            engineCutoffUtc = cutoff ?: record.engineCutoffUtc,
-            dayDuration = dayDur,
-            nightDuration = nightDur,
-            vfrDuration = vfrDur,
-            ifrRealDuration = ifrRealDur,
-            totalDuration = if (totalMin != null) DurationValue(totalMin, null, DurationOriginFormat.CALCULATED) else record.totalDuration,
-            navigationDuration = if (navMin != null) DurationValue(navMin, null, DurationOriginFormat.CALCULATED) else record.navigationDuration,
-            navigationMiles = miles
+        return DeceaPairResult(
+            sunriseUtc = origDecea?.sunriseUtc,
+            sunsetUtc = destDecea?.sunsetUtc,
+            navigationMiles = miles,
+            note = note
         )
-
-        return Quad(updated, origDecea?.sunriseUtc, destDecea?.sunsetUtc, note)
     }
 
     fun changeReviewCandidateAction(
@@ -542,6 +657,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     repository.upsertVorCheck(vorDraft.record.copy(expirationDate = expDate))
                 }
                 triggerImmediateAircraftAlerts()
+                cancelReviewDeceaJobs()
                 _reviewState.value = ReviewUiState.Idle
                 _snackbarMessage.value = buildList {
                     if (enrichedCount > 0) add("$enrichedCount voo(s) da CIV complementado(s)")
@@ -624,6 +740,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun dismissReview() {
+        cancelReviewDeceaJobs()
         _reviewState.value = ReviewUiState.Idle
     }
 
@@ -664,7 +781,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // --- XLT Import ---
+    // --- XLT Import & CIV Reconciliation ---
 
     fun importCivXltUri(uri: Uri) {
         if (!isCanacConfigured()) {
@@ -678,15 +795,93 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         ?: throw IllegalStateException("Não foi possível ler o arquivo selecionado.")
                 }
                 val parsed = withContext(Dispatchers.Default) { AnacCivXltParser.parse(bytes) }
-                if (parsed.records.isEmpty()) {
-                    _snackbarMessage.value = "Nenhum lançamento CADASTRADO encontrado no arquivo XLT."
+                if (parsed.records.isEmpty() && parsed.excludedRecords.isEmpty()) {
+                    _snackbarMessage.value = "Nenhum lançamento encontrado no arquivo XLT."
                     return@launch
                 }
-                val (inserted, duplicates) = repository.importCivFlights(parsed.records)
-                _snackbarMessage.value =
-                    "CIV importada: $inserted novo(s), $duplicates já existente(s), ${parsed.ignoredByStatusCount} ignorado(s) (não cadastrados)."
+                val plan = withContext(Dispatchers.Default) {
+                    CivXltReconciler.reconcile(parsed, repository.flights.value)
+                }
+                if (!plan.requiresReview) {
+                    val result = repository.applyCivReconciliation(
+                        deleteIds = emptyList(),
+                        updateMergedRecords = emptyList(),
+                        insertRecords = plan.brandNewCivFlights
+                    )
+                    if (result.insertedCount > 0) {
+                        triggerImmediateAircraftAlerts()
+                    }
+                    _snackbarMessage.value =
+                        "CIV importada: ${result.insertedCount} novo(s), ${plan.alreadyUpToDateCount} já atualizado(s), ${plan.ignoredByStatusCount} ignorado(s)."
+                } else {
+                    _civReconciliationPlan.value = plan
+                }
             } catch (e: Exception) {
                 _snackbarMessage.value = e.localizedMessage ?: "Erro ao importar arquivo XLT."
+            }
+        }
+    }
+
+    fun toggleCivDeletion(index: Int, selected: Boolean) {
+        val current = _civReconciliationPlan.value ?: return
+        if (index !in current.deletions.indices) return
+        val mutable = current.deletions.toMutableList()
+        mutable[index] = mutable[index].copy(selectedForDeletion = selected)
+        _civReconciliationPlan.value = current.copy(deletions = mutable)
+    }
+
+    fun toggleCivMergeImport(index: Int, selected: Boolean) {
+        val current = _civReconciliationPlan.value ?: return
+        if (index !in current.mergesWithLocalFlights.indices) return
+        val mutable = current.mergesWithLocalFlights.toMutableList()
+        mutable[index] = mutable[index].copy(selectedForImport = selected)
+        _civReconciliationPlan.value = current.copy(mergesWithLocalFlights = mutable)
+    }
+
+    fun toggleCivMergeLinkMode(index: Int, mergeWithLocal: Boolean) {
+        val current = _civReconciliationPlan.value ?: return
+        if (index !in current.mergesWithLocalFlights.indices) return
+        val mutable = current.mergesWithLocalFlights.toMutableList()
+        mutable[index] = mutable[index].copy(selectedToMerge = mergeWithLocal)
+        _civReconciliationPlan.value = current.copy(mergesWithLocalFlights = mutable)
+    }
+
+    fun dismissCivReconciliation() {
+        _civReconciliationPlan.value = null
+    }
+
+    fun confirmCivReconciliation(onDone: () -> Unit = {}) {
+        val plan = _civReconciliationPlan.value ?: return
+        val deleteIds = plan.deletions.filter { it.selectedForDeletion }.map { it.existingFlight.id }
+        val updateMergedRecords = mutableListOf<FlightRecord>()
+        val insertRecords = mutableListOf<FlightRecord>()
+
+        for (merge in plan.mergesWithLocalFlights.filter { it.selectedForImport }) {
+            when {
+                !merge.fromDeletedCivTransfer && merge.selectedToMerge -> updateMergedRecords.add(merge.mergedRecord)
+                merge.fromDeletedCivTransfer && merge.selectedToMerge -> insertRecords.add(merge.mergedRecord)
+                else -> insertRecords.add(merge.xltFlight)
+            }
+        }
+        insertRecords.addAll(plan.brandNewCivFlights)
+
+        viewModelScope.launch {
+            try {
+                val res = repository.applyCivReconciliation(
+                    deleteIds = deleteIds,
+                    updateMergedRecords = updateMergedRecords,
+                    insertRecords = insertRecords
+                )
+                _civReconciliationPlan.value = null
+                triggerImmediateAircraftAlerts()
+                _snackbarMessage.value = buildList {
+                    if (res.deletedCount > 0) add("${res.deletedCount} excluído(s) da CIV")
+                    if (res.mergedCount > 0) add("${res.mergedCount} vinculado(s) ao diário")
+                    if (res.insertedCount > 0) add("${res.insertedCount} novo(s) importado(s)")
+                }.joinToString(" · ").ifEmpty { "Nenhuma alteração aplicada." }
+                onDone()
+            } catch (e: Exception) {
+                _snackbarMessage.value = e.localizedMessage ?: "Erro ao aplicar reconciliação da CIV."
             }
         }
     }

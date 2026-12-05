@@ -13,7 +13,8 @@ import java.util.Locale
 data class XltImportResult(
     val records: List<FlightRecord>,
     val totalRowsRead: Int,
-    val ignoredByStatusCount: Int
+    val ignoredByStatusCount: Int,
+    val excludedRecords: List<FlightRecord> = emptyList()
 )
 
 object AnacCivXltParser {
@@ -42,6 +43,7 @@ object AnacCivXltParser {
         val colIndex = resolveColumnIndices(headerRow)
 
         val records = mutableListOf<FlightRecord>()
+        val excludedRecords = mutableListOf<FlightRecord>()
         var totalRowsRead = 0
         var ignoredByStatus = 0
 
@@ -55,80 +57,105 @@ object AnacCivXltParser {
             }
 
             val status = cell("status", 19)
-            if (!status.equals("CADASTRADO", ignoreCase = true)) {
-                ignoredByStatus++
-                continue
+            when {
+                status.equals("CADASTRADO", ignoreCase = true) -> {
+                    parseRowToFlightRecord(row, colIndex)?.let { records.add(it) }
+                }
+                isExclusionStatus(status) -> {
+                    parseRowToFlightRecord(row, colIndex)?.let { excludedRecords.add(it) }
+                    ignoredByStatus++
+                }
+                else -> {
+                    ignoredByStatus++
+                }
             }
-
-            val rawDate = cell("data", 0)
-            val isoDate = parseBrDateToIso(rawDate) ?: continue
-
-            val registration = cell("matricula", 1)
-            val regNorm = DuplicateDetector.normalizeRegistration(registration)
-            val habilitacao = cell("habilitacao", 2).ifEmpty { null }
-            val modelo = cell("modelo", 3)
-            val participatingPilot = cell("pilotoparticipante", 4).let { if (it == "-" || it.isEmpty()) null else it }
-            val landings = cell("pousos", 5).toIntOrNull() ?: 0
-            val origin = cell("origem", 6).uppercase(Locale.US)
-            val dest = cell("destino", 7).uppercase(Locale.US)
-            val observations = cell("observacao", 8).ifEmpty { null }
-            val roleName = cell("funcao", 9).ifEmpty { "Piloto em Comando" }
-
-            val dayMins = FlightTimeCalculator.parseHhmmToMinutes(cell("diurno", 10)) ?: 0
-            val nightMins = FlightTimeCalculator.parseHhmmToMinutes(cell("noturno", 11)) ?: 0
-            val navMins = FlightTimeCalculator.parseHhmmToMinutes(cell("naveg", 12)) ?: 0
-            val ifrRealMins = FlightTimeCalculator.parseHhmmToMinutes(cell("inst", 13)) ?: 0
-            val ifrHoodMins = FlightTimeCalculator.parseHhmmToMinutes(cell("capota", 14)) ?: 0
-            val simMins = FlightTimeCalculator.parseHhmmToMinutes(cell("simulador", 15)) ?: 0
-
-            val totalMins = dayMins + nightMins
-            val vfrMins = ((dayMins + nightMins) - (ifrRealMins + ifrHoodMins)).coerceAtLeast(0)
-
-            val navMiles = cell("milhasdenavegacao", 16)
-                .replace(".", "")
-                .replace(",", ".")
-                .toDoubleOrNull()
-
-            val tpx = cell("tpx", 17).ifEmpty { null }
-            val experimental = cell("experimental", 18).ifEmpty { null }
-            val registeredAt = cell("cadastrado", 20).ifEmpty { null }
-
-            records.add(
-                FlightRecord(
-                    source = FlightSource.CIV_IMPORT,
-                    isCivRegistered = true,
-                    civRegisteredAt = registeredAt,
-                    date = isoDate,
-                    aircraftRegistration = registration,
-                    aircraftRegistrationNormalized = regNorm,
-                    aircraftModel = modelo,
-                    habilitacao = habilitacao,
-                    tpx = tpx,
-                    experimental = experimental,
-                    originIcao = origin,
-                    destinationIcao = dest,
-                    dayDuration = DurationValue(dayMins, null, DurationOriginFormat.HHMM),
-                    nightDuration = DurationValue(nightMins, null, DurationOriginFormat.HHMM),
-                    vfrDuration = DurationValue(vfrMins, null, DurationOriginFormat.HHMM),
-                    ifrRealDuration = DurationValue(ifrRealMins, null, DurationOriginFormat.HHMM),
-                    ifrHoodDuration = DurationValue(ifrHoodMins, null, DurationOriginFormat.HHMM),
-                    totalDuration = DurationValue(totalMins, null, DurationOriginFormat.HHMM),
-                    navigationDuration = DurationValue(navMins, null, DurationOriginFormat.HHMM),
-                    simulatorDuration = DurationValue(simMins, null, DurationOriginFormat.HHMM),
-                    roleName = roleName,
-                    participatingPilot = participatingPilot,
-                    landings = landings,
-                    navigationMiles = navMiles,
-                    observations = observations,
-                    initialRule = if (ifrRealMins + ifrHoodMins > 0 && vfrMins == 0) FlightRule.IFR else FlightRule.VFR
-                )
-            )
         }
 
         return XltImportResult(
             records = records,
             totalRowsRead = totalRowsRead,
-            ignoredByStatusCount = ignoredByStatus
+            ignoredByStatusCount = ignoredByStatus,
+            excludedRecords = excludedRecords
+        )
+    }
+
+    private fun isExclusionStatus(status: String): Boolean {
+        val decomposed = Normalizer.normalize(status.trim(), Normalizer.Form.NFD)
+        val asciiUpper = decomposed
+            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .uppercase(Locale.US)
+        return asciiUpper.contains("EXCLUS") || asciiUpper.contains("EXCLU")
+    }
+
+    private fun parseRowToFlightRecord(
+        row: List<String>,
+        colIndex: Map<String, Int>
+    ): FlightRecord? {
+        fun cell(key: String, fallbackIdx: Int): String {
+            val idx = colIndex[key] ?: fallbackIdx
+            return if (idx in row.indices) row[idx].trim() else ""
+        }
+
+        val rawDate = cell("data", 0)
+        val isoDate = parseBrDateToIso(rawDate) ?: return null
+
+        val registration = cell("matricula", 1)
+        val regNorm = DuplicateDetector.normalizeRegistration(registration)
+        val habilitacao = cell("habilitacao", 2).ifEmpty { null }
+        val modelo = cell("modelo", 3)
+        val participatingPilot = cell("pilotoparticipante", 4).let { if (it == "-" || it.isEmpty()) null else it }
+        val landings = cell("pousos", 5).toIntOrNull() ?: 0
+        val origin = cell("origem", 6).uppercase(Locale.US)
+        val dest = cell("destino", 7).uppercase(Locale.US)
+        val observations = cell("observacao", 8).ifEmpty { null }
+        val roleName = cell("funcao", 9).ifEmpty { "Piloto em Comando" }
+
+        val dayMins = FlightTimeCalculator.parseHhmmToMinutes(cell("diurno", 10)) ?: 0
+        val nightMins = FlightTimeCalculator.parseHhmmToMinutes(cell("noturno", 11)) ?: 0
+        val navMins = FlightTimeCalculator.parseHhmmToMinutes(cell("naveg", 12)) ?: 0
+        val ifrRealMins = FlightTimeCalculator.parseHhmmToMinutes(cell("inst", 13)) ?: 0
+        val ifrHoodMins = FlightTimeCalculator.parseHhmmToMinutes(cell("capota", 14)) ?: 0
+        val simMins = FlightTimeCalculator.parseHhmmToMinutes(cell("simulador", 15)) ?: 0
+
+        val totalMins = dayMins + nightMins
+        val vfrMins = ((dayMins + nightMins) - (ifrRealMins + ifrHoodMins)).coerceAtLeast(0)
+
+        val navMiles = cell("milhasdenavegacao", 16)
+            .replace(".", "")
+            .replace(",", ".")
+            .toDoubleOrNull()
+
+        val tpx = cell("tpx", 17).ifEmpty { null }
+        val experimental = cell("experimental", 18).ifEmpty { null }
+        val registeredAt = cell("cadastrado", 20).ifEmpty { null }
+
+        return FlightRecord(
+            source = FlightSource.CIV_IMPORT,
+            isCivRegistered = true,
+            civRegisteredAt = registeredAt,
+            date = isoDate,
+            aircraftRegistration = registration,
+            aircraftRegistrationNormalized = regNorm,
+            aircraftModel = modelo,
+            habilitacao = habilitacao,
+            tpx = tpx,
+            experimental = experimental,
+            originIcao = origin,
+            destinationIcao = dest,
+            dayDuration = DurationValue(dayMins, null, DurationOriginFormat.HHMM),
+            nightDuration = DurationValue(nightMins, null, DurationOriginFormat.HHMM),
+            vfrDuration = DurationValue(vfrMins, null, DurationOriginFormat.HHMM),
+            ifrRealDuration = DurationValue(ifrRealMins, null, DurationOriginFormat.HHMM),
+            ifrHoodDuration = DurationValue(ifrHoodMins, null, DurationOriginFormat.HHMM),
+            totalDuration = DurationValue(totalMins, null, DurationOriginFormat.HHMM),
+            navigationDuration = DurationValue(navMins, null, DurationOriginFormat.HHMM),
+            simulatorDuration = DurationValue(simMins, null, DurationOriginFormat.HHMM),
+            roleName = roleName,
+            participatingPilot = participatingPilot,
+            landings = landings,
+            navigationMiles = navMiles,
+            observations = observations,
+            initialRule = if (ifrRealMins + ifrHoodMins > 0 && vfrMins == 0) FlightRule.IFR else FlightRule.VFR
         )
     }
 

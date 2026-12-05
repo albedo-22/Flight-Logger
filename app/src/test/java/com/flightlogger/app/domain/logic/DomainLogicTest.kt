@@ -47,11 +47,81 @@ class DomainLogicTest {
         assertEquals("01:07", FlightTimeCalculator.formatDurationDisplay(civDur, showDecimal = false))
         assertEquals("1.1", FlightTimeCalculator.formatDurationDisplay(civDur, showDecimal = true))
 
-        // Photo filled in decimal (1.4h -> 01:24 -> 1.4h)
+        // Photo filled in decimal (1.4h -> defaults to HH:MM, toggles to 1.4h)
         val photoDur = FlightTimeCalculator.parseDurationText("1.4")!!
-        assertTrue(photoDur.defaultShowsDecimal())
+        assertFalse(photoDur.defaultShowsDecimal())
         assertEquals("1.4", FlightTimeCalculator.formatDurationDisplay(photoDur, showDecimal = true))
         assertEquals("01:24", FlightTimeCalculator.formatDurationDisplay(photoDur, showDecimal = false))
+    }
+
+    @Test
+    fun combineExactWithWrittenAndCalculatedDurationStoreDualValues() {
+        val exactTotal = FlightTimeCalculator.calculateTotalMinutes("15:34", "16:33")!!
+        assertEquals(59, exactTotal)
+
+        val written = FlightTimeCalculator.parseDurationText("1.0")
+        val dual = FlightTimeCalculator.combineExactWithWritten(exactTotal, written)
+        assertEquals(59, dual.minutes)
+        assertEquals(1.0, dual.originalDecimal ?: -1.0, 0.001)
+        assertEquals(DurationOriginFormat.DECIMAL, dual.originFormat)
+        assertFalse(dual.defaultShowsDecimal())
+        assertEquals("00:59", FlightTimeCalculator.formatDurationDisplay(dual, showDecimal = false))
+        assertEquals("1.0", FlightTimeCalculator.formatDurationDisplay(dual, showDecimal = true))
+
+        val calc59 = FlightTimeCalculator.calculatedDuration(59)
+        assertEquals(59, calc59.minutes)
+        assertEquals(1.0, calc59.originalDecimal ?: -1.0, 0.001)
+        assertEquals("00:59", FlightTimeCalculator.formatDurationDisplay(calc59, showDecimal = false))
+        assertEquals("1.0", FlightTimeCalculator.formatDurationDisplay(calc59, showDecimal = true))
+
+        val calc51 = FlightTimeCalculator.calculatedDuration(51)
+        assertEquals(51, calc51.minutes)
+        assertEquals(0.9, calc51.originalDecimal ?: -1.0, 0.001)
+        assertEquals("00:51", FlightTimeCalculator.formatDurationDisplay(calc51, showDecimal = false))
+        assertEquals("0.9", FlightTimeCalculator.formatDurationDisplay(calc51, showDecimal = true))
+    }
+
+    @Test
+    fun parseDurationInputPreservingDualHandlesHhmmAndDecimalEdits() {
+        val logbookDual = DurationValue(minutes = 59, originalDecimal = 1.0, originFormat = DurationOriginFormat.DECIMAL)
+
+        val editedDec = FlightTimeCalculator.parseDurationInputPreservingDual("1.1", logbookDual)!!
+        assertEquals(59, editedDec.minutes)
+        assertEquals(1.1, editedDec.originalDecimal ?: -1.0, 0.001)
+        assertEquals(DurationOriginFormat.DECIMAL, editedDec.originFormat)
+
+        val editedHhmm = FlightTimeCalculator.parseDurationInputPreservingDual("00:55", logbookDual)!!
+        assertEquals(55, editedHhmm.minutes)
+        assertEquals(1.0, editedHhmm.originalDecimal ?: -1.0, 0.001)
+        assertEquals(DurationOriginFormat.DECIMAL, editedHhmm.originFormat)
+
+        val calcDual = FlightTimeCalculator.calculatedDuration(59)
+        val editedCalcHhmm = FlightTimeCalculator.parseDurationInputPreservingDual("00:55", calcDual)!!
+        assertEquals(55, editedCalcHhmm.minutes)
+        assertEquals(0.9, editedCalcHhmm.originalDecimal ?: -1.0, 0.001)
+        assertEquals(DurationOriginFormat.HHMM, editedCalcHhmm.originFormat)
+
+        assertNull(FlightTimeCalculator.parseDurationInputPreservingDual("01:", calcDual))
+        assertTrue(FlightTimeCalculator.parseDurationInputPreservingDual("", calcDual)!!.isEmpty)
+    }
+
+    @Test
+    fun calculationBaseSelectsEngineOrTakeoffIntervalForBlankLogbookTotals() {
+        val engineInterval = FlightTimeCalculator.selectBaseInterval(
+            CalculationBase.ENGINE_START_TO_CUTOFF, "15:34", "15:40", "16:31", "16:33"
+        )!!
+        val engineMin = FlightTimeCalculator.durationMinutesUtc(engineInterval.first, engineInterval.second)!!
+        val engineDur = FlightTimeCalculator.calculatedDuration(engineMin)
+        assertEquals(59, engineDur.minutes)
+        assertEquals(1.0, engineDur.originalDecimal ?: -1.0, 0.001)
+
+        val takeoffInterval = FlightTimeCalculator.selectBaseInterval(
+            CalculationBase.TAKEOFF_TO_LANDING, "15:34", "15:40", "16:31", "16:33"
+        )!!
+        val takeoffMin = FlightTimeCalculator.durationMinutesUtc(takeoffInterval.first, takeoffInterval.second)!!
+        val takeoffDur = FlightTimeCalculator.calculatedDuration(takeoffMin)
+        assertEquals(51, takeoffDur.minutes)
+        assertEquals(0.9, takeoffDur.originalDecimal ?: -1.0, 0.001)
     }
 
     @Test

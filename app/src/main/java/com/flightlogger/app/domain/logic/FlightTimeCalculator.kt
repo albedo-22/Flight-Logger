@@ -59,7 +59,11 @@ object FlightTimeCalculator {
         if (clean.isEmpty() || clean == "-" || clean == "—") return null
         return if (clean.contains(":")) {
             val mins = parseHhmmToMinutes(clean) ?: return null
-            DurationValue(minutes = mins, originalDecimal = null, originFormat = DurationOriginFormat.HHMM)
+            DurationValue(
+                minutes = mins,
+                originalDecimal = minutesToDecimal1(mins),
+                originFormat = DurationOriginFormat.HHMM
+            )
         } else {
             val dec = clean.replace(",", ".").toDoubleOrNull() ?: return null
             val roundedDec = round1(dec)
@@ -95,15 +99,74 @@ object FlightTimeCalculator {
     fun formatDurationDisplay(value: DurationValue, showDecimal: Boolean): String {
         if (value.isEmpty) return "00:00".takeIf { !showDecimal } ?: "0.0"
         return if (showDecimal) {
-            val dec = if (value.originFormat == DurationOriginFormat.DECIMAL && value.originalDecimal != null) {
-                value.originalDecimal
-            } else {
-                minutesToDecimal1(value.minutes)
-            }
+            val dec = value.originalDecimal ?: minutesToDecimal1(value.minutes)
             formatDecimal1(dec)
         } else {
             val mins = value.minutes ?: value.originalDecimal?.let { decimalToMinutes(it) } ?: 0
             formatMinutesToHhmm(mins)
+        }
+    }
+
+    fun calculatedDuration(minutes: Int): DurationValue = DurationValue(
+        minutes = minutes,
+        originalDecimal = minutesToDecimal1(minutes),
+        originFormat = DurationOriginFormat.CALCULATED
+    )
+
+    fun combineExactWithWritten(exactMinutes: Int?, written: DurationValue?): DurationValue {
+        if (written == null) {
+            return exactMinutes?.let { calculatedDuration(it) } ?: DurationValue()
+        }
+        return if (written.originFormat == DurationOriginFormat.DECIMAL && written.originalDecimal != null) {
+            DurationValue(
+                minutes = exactMinutes ?: written.minutes,
+                originalDecimal = written.originalDecimal,
+                originFormat = DurationOriginFormat.DECIMAL
+            )
+        } else {
+            val mins = exactMinutes ?: written.minutes
+            DurationValue(
+                minutes = mins,
+                originalDecimal = mins?.let { minutesToDecimal1(it) },
+                originFormat = DurationOriginFormat.HHMM
+            )
+        }
+    }
+
+    fun updateDurationFromClockMinutes(exactMinutes: Int, current: DurationValue): DurationValue {
+        return if (current.hasLogbookDecimal()) {
+            current.copy(minutes = exactMinutes)
+        } else {
+            calculatedDuration(exactMinutes)
+        }
+    }
+
+    fun parseDurationInputPreservingDual(raw: String, existing: DurationValue): DurationValue? {
+        val clean = raw.trim()
+        if (clean.isEmpty() || clean == "-" || clean == "—") return DurationValue()
+        return if (clean.contains(":")) {
+            val mins = parseHhmmToMinutes(clean) ?: return null
+            if (existing.hasLogbookDecimal()) {
+                DurationValue(
+                    minutes = mins,
+                    originalDecimal = existing.originalDecimal,
+                    originFormat = DurationOriginFormat.DECIMAL
+                )
+            } else {
+                DurationValue(
+                    minutes = mins,
+                    originalDecimal = minutesToDecimal1(mins),
+                    originFormat = DurationOriginFormat.HHMM
+                )
+            }
+        } else {
+            val dec = clean.replace(",", ".").toDoubleOrNull() ?: return null
+            val roundedDec = round1(dec)
+            DurationValue(
+                minutes = existing.minutes ?: decimalToMinutes(roundedDec),
+                originalDecimal = roundedDec,
+                originFormat = DurationOriginFormat.DECIMAL
+            )
         }
     }
 

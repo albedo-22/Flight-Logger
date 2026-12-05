@@ -10,7 +10,6 @@ import com.flightlogger.app.domain.logic.PhotoMatchAction
 import com.flightlogger.app.domain.logic.RoleMapper
 import com.flightlogger.app.domain.logic.ValidationWarning
 import com.flightlogger.app.domain.model.AppSettings
-import com.flightlogger.app.domain.model.DurationOriginFormat
 import com.flightlogger.app.domain.model.DurationValue
 import com.flightlogger.app.domain.model.FlightRecord
 import com.flightlogger.app.domain.model.FlightRule
@@ -37,7 +36,8 @@ data class ReviewFlightCandidate(
     val deceaDestSunsetUtc: String? = null,
     val deceaLookupNote: String? = null,
     val writtenTotals: ExtractedWrittenTotals? = null,
-    val validationWarnings: List<ValidationWarning> = emptyList()
+    val validationWarnings: List<ValidationWarning> = emptyList(),
+    val isFetchingDecea: Boolean = false
 )
 
 data class ProcessedLogbookPage(
@@ -138,13 +138,9 @@ class LogbookPageProcessor(
                     ?: "Piloto em Comando"
             }
 
-            var totalDur = FlightTimeCalculator.parseDurationText(line.total)
-            if (totalDur == null) {
-                val totalMin = FlightTimeCalculator.calculateTotalMinutes(startUtc, cutoffUtc)
-                totalDur = if (totalMin != null) {
-                    DurationValue(totalMin, null, DurationOriginFormat.CALCULATED)
-                } else DurationValue()
-            }
+            val writtenTotal = FlightTimeCalculator.parseDurationText(line.total)
+            val clockTotalMin = FlightTimeCalculator.calculateTotalMinutes(startUtc, cutoffUtc)
+            val totalDur = FlightTimeCalculator.combineExactWithWritten(clockTotalMin, writtenTotal)
 
             val lineNumber = line.linhaNumero ?: (idx + 1)
             val resolvedOccurrence = OccurrenceResolver.resolveForLine(
@@ -397,10 +393,10 @@ class LogbookPageProcessor(
         val landingUtc = baseRecord.landingUtc
         val cutoffUtc = baseRecord.engineCutoffUtc
 
-        var dayDur = FlightTimeCalculator.parseDurationText(line.diurno)
-        var nightDur = FlightTimeCalculator.parseDurationText(line.noturno)
-        var vfrDur = FlightTimeCalculator.parseDurationText(line.vfr)
-        var ifrRealDur = FlightTimeCalculator.parseDurationText(line.ifrReal)
+        val writtenDay = FlightTimeCalculator.parseDurationText(line.diurno)
+        val writtenNight = FlightTimeCalculator.parseDurationText(line.noturno)
+        val writtenVfr = FlightTimeCalculator.parseDurationText(line.vfr)
+        val writtenIfrReal = FlightTimeCalculator.parseDurationText(line.ifrReal)
         val ifrHoodDur = FlightTimeCalculator.parseDurationText(line.ifrSobCapota) ?: DurationValue()
 
         val origDecea = if (lookupDecea && origin.length >= 3) {
@@ -417,45 +413,67 @@ class LogbookPageProcessor(
         }
 
         val navMin = FlightTimeCalculator.calculateNavigationMinutes(origin, dest, takeoffUtc, landingUtc)
-        val navDur = if (navMin != null) {
-            DurationValue(navMin, null, DurationOriginFormat.CALCULATED)
-        } else DurationValue()
+        val navDur = navMin?.let { FlightTimeCalculator.calculatedDuration(it) } ?: DurationValue()
 
         val baseInterval = FlightTimeCalculator.selectBaseInterval(
             settings.calculationBase, startUtc, takeoffUtc, landingUtc, cutoffUtc
         )
-        if (dayDur == null && nightDur == null && baseInterval != null &&
+        val dayNightSplit = if (baseInterval != null &&
             origDecea?.sunriseUtc != null && destDecea?.sunsetUtc != null
         ) {
-            val split = FlightTimeCalculator.calculateDayNightMinutes(
+            FlightTimeCalculator.calculateDayNightMinutes(
                 baseInterval.first,
                 baseInterval.second,
                 origDecea.sunriseUtc,
                 destDecea.sunsetUtc
             )
-            if (split != null) {
-                dayDur = DurationValue(split.first, null, DurationOriginFormat.CALCULATED)
-                nightDur = DurationValue(split.second, null, DurationOriginFormat.CALCULATED)
-            }
+        } else null
+
+        val finalDayDur = if (dayNightSplit != null) {
+            FlightTimeCalculator.combineExactWithWritten(dayNightSplit.first, writtenDay)
+        } else {
+            writtenDay ?: DurationValue()
+        }
+        val finalNightDur = if (dayNightSplit != null) {
+            FlightTimeCalculator.combineExactWithWritten(dayNightSplit.second, writtenNight)
+        } else {
+            writtenNight ?: DurationValue()
         }
 
-        if (vfrDur == null && ifrRealDur == null && baseInterval != null) {
-            val ruleSplit = FlightTimeCalculator.calculateVfrIfrMinutes(
-                baseInterval.first,
-                baseInterval.second,
-                FlightRule.VFR,
-                emptyList()
-            )
-            if (ruleSplit != null) {
-                vfrDur = DurationValue(ruleSplit.first, null, DurationOriginFormat.CALCULATED)
-                ifrRealDur = DurationValue(ruleSplit.second, null, DurationOriginFormat.CALCULATED)
+        val baseMin = baseInterval?.let { FlightTimeCalculator.durationMinutesUtc(it.first, it.second) }
+        val hasWrittenVfr = writtenVfr != null &&
+            ((writtenVfr.minutes ?: 0) > 0 || (writtenVfr.originalDecimal ?: 0.0) > 0.0)
+        val hasWrittenIfr = writtenIfrReal != null &&
+            ((writtenIfrReal.minutes ?: 0) > 0 || (writtenIfrReal.originalDecimal ?: 0.0) > 0.0)
+
+        val finalVfrDur: DurationValue
+        val finalIfrRealDur: DurationValue
+        when {
+            hasWrittenVfr && hasWrittenIfr -> {
+                finalVfrDur = writtenVfr
+                finalIfrRealDur = writtenIfrReal
+            }
+            hasWrittenVfr && !hasWrittenIfr -> {
+                finalVfrDur = FlightTimeCalculator.combineExactWithWritten(baseMin, writtenVfr)
+                finalIfrRealDur = FlightTimeCalculator.combineExactWithWritten(if (baseMin != null) 0 else null, writtenIfrReal)
+            }
+            !hasWrittenVfr && hasWrittenIfr -> {
+                finalVfrDur = FlightTimeCalculator.combineExactWithWritten(if (baseMin != null) 0 else null, writtenVfr)
+                finalIfrRealDur = FlightTimeCalculator.combineExactWithWritten(baseMin, writtenIfrReal)
+            }
+            else -> {
+                val ruleSplit = if (baseInterval != null) {
+                    FlightTimeCalculator.calculateVfrIfrMinutes(
+                        baseInterval.first,
+                        baseInterval.second,
+                        FlightRule.VFR,
+                        emptyList()
+                    )
+                } else null
+                finalVfrDur = ruleSplit?.let { FlightTimeCalculator.calculatedDuration(it.first) } ?: DurationValue()
+                finalIfrRealDur = ruleSplit?.let { FlightTimeCalculator.calculatedDuration(it.second) } ?: DurationValue()
             }
         }
-
-        val finalDayDur = dayDur ?: DurationValue()
-        val finalNightDur = nightDur ?: DurationValue()
-        val finalVfrDur = vfrDur ?: DurationValue()
-        val finalIfrRealDur = ifrRealDur ?: DurationValue()
 
         val navMiles = if (origin.isNotEmpty() && origin == dest) {
             0.0

@@ -34,12 +34,18 @@ object LogbookValidationEngine {
     private fun formatSignedDiff(diffMinutes: Int): String =
         if (diffMinutes >= 0) "+$diffMinutes min" else "$diffMinutes min"
 
+    private fun writtenMinutesForComparison(dur: DurationValue): Int? = when (dur.originFormat) {
+        DurationOriginFormat.DECIMAL -> dur.originalDecimal?.let { FlightTimeCalculator.decimalToMinutes(it) } ?: dur.minutes
+        DurationOriginFormat.HHMM -> dur.minutes
+        DurationOriginFormat.CALCULATED -> null
+    }
+
     private fun formatWritten(dur: DurationValue): String {
-        val hhmm = FlightTimeCalculator.formatMinutesToHhmm(dur.minutes)
         return if (dur.originFormat == DurationOriginFormat.DECIMAL && dur.originalDecimal != null) {
-            "${FlightTimeCalculator.formatDecimal1(dur.originalDecimal)} ($hhmm)"
+            val decMinutes = FlightTimeCalculator.decimalToMinutes(dur.originalDecimal)
+            "${FlightTimeCalculator.formatDecimal1(dur.originalDecimal)} (${FlightTimeCalculator.formatMinutesToHhmm(decMinutes)})"
         } else {
-            hhmm
+            FlightTimeCalculator.formatMinutesToHhmm(dur.minutes)
         }
     }
 
@@ -267,8 +273,8 @@ object LogbookValidationEngine {
         val baseMin = baseInterval?.let { FlightTimeCalculator.durationMinutesUtc(it.first, it.second) }
         val baseLabel = if (calculationBase == CalculationBase.TAKEOFF_TO_LANDING) "Decol.→Pouso" else "Acion.→Corte"
 
-        val totalMin = record.totalDuration.minutes
-        if (totalMin != null && clockTotalMin != null && record.totalDuration.originFormat != DurationOriginFormat.CALCULATED) {
+        val totalMin = writtenMinutesForComparison(record.totalDuration)
+        if (totalMin != null && clockTotalMin != null) {
             val tol = toleranceFor(record.totalDuration)
             val diff = totalMin - clockTotalMin
             if (abs(diff) > tol) {
@@ -282,13 +288,15 @@ object LogbookValidationEngine {
             }
         }
 
-        val hasWrittenDay = record.dayDuration.minutes != null && record.dayDuration.originFormat != DurationOriginFormat.CALCULATED
-        val hasWrittenNight = record.nightDuration.minutes != null && record.nightDuration.originFormat != DurationOriginFormat.CALCULATED
+        val writtenDayMin = writtenMinutesForComparison(record.dayDuration)
+        val writtenNightMin = writtenMinutesForComparison(record.nightDuration)
+        val hasWrittenDay = writtenDayMin != null
+        val hasWrittenNight = writtenNightMin != null
         if (baseMin != null && (hasWrittenDay || hasWrittenNight)) {
             val decimalCount = listOf(record.dayDuration, record.nightDuration)
-                .count { it.minutes != null && it.originFormat != DurationOriginFormat.CALCULATED && it.originFormat == DurationOriginFormat.DECIMAL }
+                .count { writtenMinutesForComparison(it) != null && it.originFormat == DurationOriginFormat.DECIMAL }
             val tol = decimalCount * DECIMAL_TOLERANCE_MINUTES
-            val sumDN = (record.dayDuration.minutes ?: 0) + (record.nightDuration.minutes ?: 0)
+            val sumDN = (writtenDayMin ?: 0) + (writtenNightMin ?: 0)
             val diff = sumDN - baseMin
             if (abs(diff) > tol) {
                 warnings.add(
@@ -311,7 +319,7 @@ object LogbookValidationEngine {
             if (split != null) {
                 val (deceaDay, deceaNight) = split
                 if (hasWrittenDay) {
-                    val dayMin = record.dayDuration.minutes!!
+                    val dayMin = writtenDayMin
                     val tol = toleranceFor(record.dayDuration)
                     val diff = dayMin - deceaDay
                     if (abs(diff) > tol) {
@@ -325,7 +333,7 @@ object LogbookValidationEngine {
                     }
                 }
                 if (hasWrittenNight) {
-                    val nightMin = record.nightDuration.minutes!!
+                    val nightMin = writtenNightMin
                     val tol = toleranceFor(record.nightDuration)
                     val diff = nightMin - deceaNight
                     if (abs(diff) > tol) {
@@ -338,7 +346,7 @@ object LogbookValidationEngine {
                         )
                     }
                 }
-                if (hasWrittenDay && record.nightDuration.minutes == null && deceaNight > DECIMAL_TOLERANCE_MINUTES) {
+                if (hasWrittenDay && writtenNightMin == null && deceaNight > DECIMAL_TOLERANCE_MINUTES) {
                     warnings.add(
                         ValidationWarning(
                             field = "Noturno (DECEA)",
@@ -350,13 +358,15 @@ object LogbookValidationEngine {
             }
         }
 
-        val hasWrittenVfr = record.vfrDuration.minutes != null && record.vfrDuration.originFormat != DurationOriginFormat.CALCULATED
-        val hasWrittenIfrReal = record.ifrRealDuration.minutes != null && record.ifrRealDuration.originFormat != DurationOriginFormat.CALCULATED
+        val writtenVfrMin = writtenMinutesForComparison(record.vfrDuration)
+        val writtenIfrRealMin = writtenMinutesForComparison(record.ifrRealDuration)
+        val hasWrittenVfr = writtenVfrMin != null
+        val hasWrittenIfrReal = writtenIfrRealMin != null
         if (baseMin != null && (hasWrittenVfr || hasWrittenIfrReal)) {
             val decimalCount = listOf(record.vfrDuration, record.ifrRealDuration)
-                .count { it.minutes != null && it.originFormat != DurationOriginFormat.CALCULATED && it.originFormat == DurationOriginFormat.DECIMAL }
+                .count { writtenMinutesForComparison(it) != null && it.originFormat == DurationOriginFormat.DECIMAL }
             val tol = decimalCount * DECIMAL_TOLERANCE_MINUTES
-            val sumRule = (record.vfrDuration.minutes ?: 0) + (record.ifrRealDuration.minutes ?: 0)
+            val sumRule = (writtenVfrMin ?: 0) + (writtenIfrRealMin ?: 0)
             val diff = sumRule - baseMin
             if (abs(diff) > tol) {
                 warnings.add(
@@ -369,8 +379,8 @@ object LogbookValidationEngine {
             }
         }
 
-        val hoodMin = record.ifrHoodDuration.minutes
-        if (baseMin != null && hoodMin != null && record.ifrHoodDuration.originFormat != DurationOriginFormat.CALCULATED) {
+        val hoodMin = writtenMinutesForComparison(record.ifrHoodDuration)
+        if (baseMin != null && hoodMin != null) {
             val tol = toleranceFor(record.ifrHoodDuration)
             if (hoodMin > baseMin + tol) {
                 warnings.add(

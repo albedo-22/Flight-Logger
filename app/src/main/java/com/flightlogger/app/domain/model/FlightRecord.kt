@@ -45,7 +45,10 @@ data class DurationValue(
     val isEmpty: Boolean
         get() = minutes == null && originalDecimal == null
 
-    fun defaultShowsDecimal(): Boolean = originFormat == DurationOriginFormat.DECIMAL
+    fun defaultShowsDecimal(): Boolean = false
+
+    fun hasLogbookDecimal(): Boolean =
+        originFormat == DurationOriginFormat.DECIMAL && originalDecimal != null
 }
 
 data class FlightRecord(

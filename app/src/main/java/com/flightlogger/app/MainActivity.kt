@@ -76,6 +76,7 @@ import com.flightlogger.app.ui.ReviewUiState
 import com.flightlogger.app.ui.dashboard.DashboardScreen
 import com.flightlogger.app.ui.detail.FlightDetailScreen
 import com.flightlogger.app.ui.log.FlightLogScreen
+import com.flightlogger.app.ui.review.CivReconciliationScreen
 import com.flightlogger.app.ui.review.FlightReviewScreen
 import com.flightlogger.app.ui.settings.SettingsScreen
 import com.flightlogger.app.ui.theme.FlightLoggerTheme
@@ -138,6 +139,7 @@ fun FlightLoggerRoot(vm: MainViewModel = viewModel()) {
     val logSearchQuery by vm.logSearchQuery.collectAsState()
     val logCivFilter by vm.logCivFilter.collectAsState()
     val reviewState by vm.reviewState.collectAsState()
+    val civReconciliationPlan by vm.civReconciliationPlan.collectAsState()
     val snackbarMsg by vm.snackbarMessage.collectAsState()
     val driveBusy by vm.driveBusy.collectAsState()
     val localBackupBusy by vm.localBackupBusy.collectAsState()
@@ -274,7 +276,27 @@ fun FlightLoggerRoot(vm: MainViewModel = viewModel()) {
         }
     }
 
-    // Full-screen overlay routes: Review Screen or Detail Screen
+    // Full-screen overlay routes: CIV Reconciliation, Review Screen, or Detail Screen
+    val activeCivPlan = civReconciliationPlan
+    if (activeCivPlan != null) {
+        BackHandler {
+            vm.dismissCivReconciliation()
+        }
+        CivReconciliationScreen(
+            plan = activeCivPlan,
+            onBack = { vm.dismissCivReconciliation() },
+            onToggleDeletion = vm::toggleCivDeletion,
+            onToggleMergeImport = vm::toggleCivMergeImport,
+            onToggleMergeLinkMode = vm::toggleCivMergeLinkMode,
+            onConfirm = {
+                vm.confirmCivReconciliation {
+                    navigateToTab(MainTab.LOG)
+                }
+            }
+        )
+        return
+    }
+
     if (reviewState !is ReviewUiState.Idle) {
         BackHandler {
             vm.dismissReview()
@@ -285,8 +307,6 @@ fun FlightLoggerRoot(vm: MainViewModel = viewModel()) {
             onUpdateCandidate = vm::updateReviewCandidate,
             onUpdateVorCheck = vm::updateReviewVorCheck,
             onChangeCandidateAction = vm::changeReviewCandidateAction,
-            onRecalculateCandidate = vm::recalculateReviewCandidate,
-            onRecalculateRuleTimesOnly = vm::recalculateRuleTimesOnly,
             onSaveSelected = {
                 vm.saveConfirmedReviewFlights {
                     navigateToTab(MainTab.LOG)
@@ -309,8 +329,8 @@ fun FlightLoggerRoot(vm: MainViewModel = viewModel()) {
                     selectedFlightId = null
                 }
             },
-            onRecalculateWithDecea = vm::recalculateFlightWithDecea,
-            onShowMessage = vm::showMessage
+            onRecalculateLocally = vm::recalculateEditedFlightLocally,
+            onFetchDeceaPair = vm::fetchDeceaPair
         )
         return
     }
