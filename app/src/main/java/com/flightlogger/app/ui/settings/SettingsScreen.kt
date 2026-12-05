@@ -302,11 +302,6 @@ fun SettingsScreen(
                         label = "Modelo Gemini",
                         modifier = Modifier.fillMaxWidth()
                     )
-                    Text(
-                        text = "Integração DECEA (nascer/pôr do sol e coordenadas): configurada internamente no aplicativo.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                 }
             }
         }
@@ -546,12 +541,13 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )
-                    Text(
-                        text = settings.googleAccountEmail?.let { "Conta vinculada: $it" }
-                            ?: "Requer configuração OAuth no Google Cloud Console (veja GOOGLE_DRIVE_SETUP.md).",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    settings.googleAccountEmail?.takeIf { it.isNotBlank() }?.let { email ->
+                        Text(
+                            text = "Conta vinculada: $email",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     settings.lastDriveBackupAt?.let { at ->
                         Text(
                             text = "Último Drive: $at · ${settings.lastDriveBackupStatus ?: "-"}",
