@@ -20,7 +20,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.SwapHoriz
@@ -46,6 +45,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,10 +64,10 @@ import com.flightlogger.app.domain.logic.AircraftHealthEvaluator
 import com.flightlogger.app.domain.logic.FlightTimeCalculator
 import com.flightlogger.app.domain.logic.PhotoMatchAction
 import com.flightlogger.app.domain.logic.ValidationWarning
-import com.flightlogger.app.domain.model.DurationValue
 import com.flightlogger.app.domain.model.FlightRecord
 import com.flightlogger.app.domain.model.LogbookEnrichmentPatch
 import com.flightlogger.app.ui.ReviewUiState
+import com.flightlogger.app.ui.components.DualDurationTextField
 import com.flightlogger.app.ui.components.FlightTextField
 import com.flightlogger.app.ui.components.FormSectionLabel
 import com.flightlogger.app.ui.components.InfoLine
@@ -75,6 +75,7 @@ import com.flightlogger.app.ui.components.RoleDropdownField
 import com.flightlogger.app.ui.components.RuleTransitionsEditor
 import com.flightlogger.app.ui.components.StatusPill
 import com.flightlogger.app.ui.components.ToggleableDurationChip
+import com.flightlogger.app.ui.components.UtcClockTimeTextField
 import com.flightlogger.app.ui.log.formatIsoDateBr
 import com.flightlogger.app.ui.theme.LocalFlightColors
 import java.util.Locale
@@ -87,8 +88,6 @@ fun FlightReviewScreen(
     onUpdateCandidate: (Int, ReviewFlightCandidate) -> Unit,
     onUpdateVorCheck: (ReviewVorCheckDraft) -> Unit,
     onChangeCandidateAction: (Int, PhotoMatchAction, FlightRecord?) -> Unit,
-    onRecalculateCandidate: (Int) -> Unit,
-    onRecalculateRuleTimesOnly: (Int, FlightRecord) -> Unit,
     onSaveSelected: () -> Unit
 ) {
     Scaffold(
@@ -274,7 +273,10 @@ fun FlightReviewScreen(
                             }
                         }
                     } else {
-                        itemsIndexed(state.candidates) { index, candidate ->
+                        itemsIndexed(
+                            items = state.candidates,
+                            key = { index, cand -> "${cand.lineNumber}_$index" }
+                        ) { index, candidate ->
                             if (candidate.action == PhotoMatchAction.ENRICH_CIV && candidate.matchedCivFlight != null) {
                                 EnrichCivCandidateCard(
                                     candidate = candidate,
@@ -293,10 +295,6 @@ fun FlightReviewScreen(
                                     onUpdate = { onUpdateCandidate(index, it) },
                                     onLinkToCiv = { civFlight ->
                                         onChangeCandidateAction(index, PhotoMatchAction.ENRICH_CIV, civFlight)
-                                    },
-                                    onRecalculateDecea = { onRecalculateCandidate(index) },
-                                    onRecalculateRulesOnly = { updatedRec ->
-                                        onRecalculateRuleTimesOnly(index, updatedRec)
                                     }
                                 )
                             }
@@ -414,6 +412,7 @@ private fun VorCheckReviewCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EnrichCivCandidateCard(
     candidate: ReviewFlightCandidate,
@@ -453,31 +452,29 @@ private fun EnrichCivCandidateCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                Checkbox(
+                    checked = candidate.selectedForImport,
+                    onCheckedChange = { checked -> onUpdate(candidate.copy(selectedForImport = checked)) }
+                )
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(
-                        checked = candidate.selectedForImport,
-                        onCheckedChange = { checked -> onUpdate(candidate.copy(selectedForImport = checked)) }
-                    )
                     Text(
                         text = "Linha ${candidate.lineNumber} · ${civ.originIcao} → ${civ.destinationIcao}",
                         style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace),
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.Bold
+                    )
+                    StatusPill(
+                        text = "Complementar CIV",
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
-                Spacer(modifier = Modifier.width(8.dp))
-                StatusPill(
-                    text = "Complementar CIV",
-                    containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer
-                )
             }
 
             // Read-only locked CIV reference card
@@ -571,13 +568,13 @@ private fun EnrichCivCandidateCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FlightTextField(
+                UtcClockTimeTextField(
                     value = patch.engineStartUtc.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(engineStartUtc = v) } },
                     label = "Acionamento",
                     modifier = Modifier.weight(1f)
                 )
-                FlightTextField(
+                UtcClockTimeTextField(
                     value = patch.takeoffUtc.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(takeoffUtc = v) } },
                     label = "Decolagem",
@@ -589,13 +586,13 @@ private fun EnrichCivCandidateCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FlightTextField(
+                UtcClockTimeTextField(
                     value = patch.landingUtc.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(landingUtc = v) } },
                     label = "Pouso",
                     modifier = Modifier.weight(1f)
                 )
-                FlightTextField(
+                UtcClockTimeTextField(
                     value = patch.engineCutoffUtc.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(engineCutoffUtc = v) } },
                     label = "Corte",
@@ -742,58 +739,21 @@ private fun NewFlightCandidateCard(
     candidate: ReviewFlightCandidate,
     isManual: Boolean,
     onUpdate: (ReviewFlightCandidate) -> Unit,
-    onLinkToCiv: (FlightRecord) -> Unit,
-    onRecalculateDecea: () -> Unit,
-    onRecalculateRulesOnly: (FlightRecord) -> Unit
+    onLinkToCiv: (FlightRecord) -> Unit
 ) {
     val rec = candidate.record
     val flightColors = LocalFlightColors.current
     var showLinkCivMenu by remember { mutableStateOf(false) }
 
-    var dayText by remember(rec.dayDuration) {
-        mutableStateOf(
-            if (rec.dayDuration.isEmpty) ""
-            else FlightTimeCalculator.formatDurationDisplay(rec.dayDuration, rec.dayDuration.defaultShowsDecimal())
-        )
-    }
-    var nightText by remember(rec.nightDuration) {
-        mutableStateOf(
-            if (rec.nightDuration.isEmpty) ""
-            else FlightTimeCalculator.formatDurationDisplay(rec.nightDuration, rec.nightDuration.defaultShowsDecimal())
-        )
-    }
-    var vfrText by remember(rec.vfrDuration) {
-        mutableStateOf(
-            if (rec.vfrDuration.isEmpty) ""
-            else FlightTimeCalculator.formatDurationDisplay(rec.vfrDuration, rec.vfrDuration.defaultShowsDecimal())
-        )
-    }
-    var ifrRealText by remember(rec.ifrRealDuration) {
-        mutableStateOf(
-            if (rec.ifrRealDuration.isEmpty) ""
-            else FlightTimeCalculator.formatDurationDisplay(rec.ifrRealDuration, rec.ifrRealDuration.defaultShowsDecimal())
-        )
-    }
-    var ifrHoodText by remember(rec.ifrHoodDuration) {
-        mutableStateOf(
-            if (rec.ifrHoodDuration.isEmpty) ""
-            else FlightTimeCalculator.formatDurationDisplay(rec.ifrHoodDuration, rec.ifrHoodDuration.defaultShowsDecimal())
-        )
-    }
-    var totalText by remember(rec.totalDuration) {
-        mutableStateOf(
-            if (rec.totalDuration.isEmpty) ""
-            else FlightTimeCalculator.formatDurationDisplay(rec.totalDuration, rec.totalDuration.defaultShowsDecimal())
-        )
-    }
-    var navText by remember(rec.navigationDuration) {
-        mutableStateOf(
-            if (rec.navigationDuration.isEmpty) ""
-            else FlightTimeCalculator.formatDurationDisplay(rec.navigationDuration, rec.navigationDuration.defaultShowsDecimal())
-        )
-    }
-    var milesText by remember(rec.navigationMiles) {
+    var milesText by remember {
         mutableStateOf(rec.navigationMiles?.let { String.format(Locale.US, "%.2f", it) }.orEmpty())
+    }
+    var lastSubmittedMiles by remember { mutableStateOf(rec.navigationMiles) }
+    LaunchedEffect(rec.navigationMiles) {
+        if (rec.navigationMiles != lastSubmittedMiles) {
+            lastSubmittedMiles = rec.navigationMiles
+            milesText = rec.navigationMiles?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
+        }
     }
     var landingsText by remember(rec.landings) { mutableStateOf(rec.landings.toString()) }
     var cyclesText by remember(rec.cycles) { mutableStateOf(rec.cycles?.toString().orEmpty()) }
@@ -820,49 +780,44 @@ private fun NewFlightCandidateCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
+                if (!isManual) {
+                    Checkbox(
+                        checked = candidate.selectedForImport,
+                        onCheckedChange = { checked -> onUpdate(candidate.copy(selectedForImport = checked)) }
+                    )
+                }
+                FlowRow(
+                    modifier = Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (!isManual) {
-                        Checkbox(
-                            checked = candidate.selectedForImport,
-                            onCheckedChange = { checked -> onUpdate(candidate.copy(selectedForImport = checked)) }
-                        )
-                    }
                     Text(
                         text = if (isManual) "Novo Voo Manual" else "Linha ${candidate.lineNumber} · ${rec.originIcao} → ${rec.destinationIcao}",
                         style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace),
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        fontWeight = FontWeight.Bold
                     )
-                }
-
-                if (candidate.action == PhotoMatchAction.SKIP_DUPLICATE || candidate.isDuplicate) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    StatusPill(
-                        text = "Já completo no log",
-                        containerColor = flightColors.warningContainer,
-                        contentColor = flightColors.onWarningContainer
-                    )
-                } else if (!isManual && rec.isOtherCanacFlight) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    StatusPill(
-                        text = "Outro CANAC",
-                        containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                } else if (!isManual) {
-                    Spacer(modifier = Modifier.width(8.dp))
-                    StatusPill(
-                        text = "Novo voo",
-                        containerColor = flightColors.successContainer,
-                        contentColor = flightColors.onSuccessContainer
-                    )
+                    if (candidate.action == PhotoMatchAction.SKIP_DUPLICATE || candidate.isDuplicate) {
+                        StatusPill(
+                            text = "Já completo no log",
+                            containerColor = flightColors.warningContainer,
+                            contentColor = flightColors.onWarningContainer
+                        )
+                    } else if (!isManual && rec.isOtherCanacFlight) {
+                        StatusPill(
+                            text = "Outro CANAC",
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            contentColor = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (!isManual) {
+                        StatusPill(
+                            text = "Novo voo",
+                            containerColor = flightColors.successContainer,
+                            contentColor = flightColors.onSuccessContainer
+                        )
+                    }
                 }
             }
 
@@ -918,6 +873,14 @@ private fun NewFlightCandidateCard(
                 ValidationWarningsBanner(
                     warnings = candidate.validationWarnings,
                     okMessage = if (rec.hasLogbookClockTimes()) "Horários e totalizadores consistentes" else null
+                )
+            }
+
+            if (candidate.isFetchingDecea) {
+                Text(
+                    text = "Consultando DECEA...",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary
                 )
             }
 
@@ -993,13 +956,13 @@ private fun NewFlightCandidateCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FlightTextField(
+                UtcClockTimeTextField(
                     value = rec.engineStartUtc.orEmpty(),
                     onValueChange = { v -> updateRec { it.copy(engineStartUtc = v) } },
                     label = "Acionamento",
                     modifier = Modifier.weight(1f)
                 )
-                FlightTextField(
+                UtcClockTimeTextField(
                     value = rec.takeoffUtc.orEmpty(),
                     onValueChange = { v -> updateRec { it.copy(takeoffUtc = v) } },
                     label = "Decolagem",
@@ -1011,13 +974,13 @@ private fun NewFlightCandidateCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FlightTextField(
+                UtcClockTimeTextField(
                     value = rec.landingUtc.orEmpty(),
                     onValueChange = { v -> updateRec { it.copy(landingUtc = v) } },
                     label = "Pouso",
                     modifier = Modifier.weight(1f)
                 )
-                FlightTextField(
+                UtcClockTimeTextField(
                     value = rec.engineCutoffUtc.orEmpty(),
                     onValueChange = { v -> updateRec { it.copy(engineCutoffUtc = v) } },
                     label = "Corte",
@@ -1025,26 +988,24 @@ private fun NewFlightCandidateCard(
                 )
             }
 
-            HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
+            val hasWrittenRulesFromPhoto = !isManual && (
+                ((candidate.writtenTotals?.vfr?.minutes ?: 0) > 0 || (candidate.writtenTotals?.vfr?.originalDecimal ?: 0.0) > 0.0) ||
+                    ((candidate.writtenTotals?.ifrReal?.minutes ?: 0) > 0 || (candidate.writtenTotals?.ifrReal?.originalDecimal ?: 0.0) > 0.0)
+                )
 
-            RuleTransitionsEditor(
-                initialRule = rec.initialRule,
-                transitions = rec.ruleTransitions,
-                onInitialRuleChange = { rule ->
-                    onRecalculateRulesOnly(rec.copy(initialRule = rule))
-                },
-                onTransitionsChange = { list ->
-                    onRecalculateRulesOnly(rec.copy(ruleTransitions = list))
-                }
-            )
+            if (!hasWrittenRulesFromPhoto) {
+                HorizontalDivider(modifier = Modifier.padding(vertical = 2.dp))
 
-            OutlinedButton(
-                onClick = onRecalculateDecea,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Recalcular Diurno/Noturno, VFR/IFR e NM (DECEA)")
+                RuleTransitionsEditor(
+                    initialRule = rec.initialRule,
+                    transitions = rec.ruleTransitions,
+                    onInitialRuleChange = { rule ->
+                        updateRec { it.copy(initialRule = rule) }
+                    },
+                    onTransitionsChange = { list ->
+                        updateRec { it.copy(ruleTransitions = list) }
+                    }
+                )
             }
 
             FlowRow(
@@ -1066,21 +1027,15 @@ private fun NewFlightCandidateCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FlightTextField(
-                    value = dayText,
-                    onValueChange = { v ->
-                        dayText = v
-                        updateRec { it.copy(dayDuration = FlightTimeCalculator.parseDurationText(v) ?: DurationValue()) }
-                    },
+                DualDurationTextField(
+                    duration = rec.dayDuration,
+                    onDurationChange = { d -> updateRec { it.copy(dayDuration = d) } },
                     label = "Diurno",
                     modifier = Modifier.weight(1f)
                 )
-                FlightTextField(
-                    value = nightText,
-                    onValueChange = { v ->
-                        nightText = v
-                        updateRec { it.copy(nightDuration = FlightTimeCalculator.parseDurationText(v) ?: DurationValue()) }
-                    },
+                DualDurationTextField(
+                    duration = rec.nightDuration,
+                    onDurationChange = { d -> updateRec { it.copy(nightDuration = d) } },
                     label = "Noturno",
                     modifier = Modifier.weight(1f)
                 )
@@ -1090,21 +1045,15 @@ private fun NewFlightCandidateCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FlightTextField(
-                    value = totalText,
-                    onValueChange = { v ->
-                        totalText = v
-                        updateRec { it.copy(totalDuration = FlightTimeCalculator.parseDurationText(v) ?: DurationValue()) }
-                    },
+                DualDurationTextField(
+                    duration = rec.totalDuration,
+                    onDurationChange = { d -> updateRec { it.copy(totalDuration = d) } },
                     label = "Total",
                     modifier = Modifier.weight(1f)
                 )
-                FlightTextField(
-                    value = navText,
-                    onValueChange = { v ->
-                        navText = v
-                        updateRec { it.copy(navigationDuration = FlightTimeCalculator.parseDurationText(v) ?: DurationValue()) }
-                    },
+                DualDurationTextField(
+                    duration = rec.navigationDuration,
+                    onDurationChange = { d -> updateRec { it.copy(navigationDuration = d) } },
                     label = "Navegação",
                     modifier = Modifier.weight(1f)
                 )
@@ -1114,21 +1063,15 @@ private fun NewFlightCandidateCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FlightTextField(
-                    value = vfrText,
-                    onValueChange = { v ->
-                        vfrText = v
-                        updateRec { it.copy(vfrDuration = FlightTimeCalculator.parseDurationText(v) ?: DurationValue()) }
-                    },
+                DualDurationTextField(
+                    duration = rec.vfrDuration,
+                    onDurationChange = { d -> updateRec { it.copy(vfrDuration = d) } },
                     label = "VFR",
                     modifier = Modifier.weight(1f)
                 )
-                FlightTextField(
-                    value = ifrRealText,
-                    onValueChange = { v ->
-                        ifrRealText = v
-                        updateRec { it.copy(ifrRealDuration = FlightTimeCalculator.parseDurationText(v) ?: DurationValue()) }
-                    },
+                DualDurationTextField(
+                    duration = rec.ifrRealDuration,
+                    onDurationChange = { d -> updateRec { it.copy(ifrRealDuration = d) } },
                     label = "IFR Real",
                     modifier = Modifier.weight(1f)
                 )
@@ -1138,12 +1081,9 @@ private fun NewFlightCandidateCard(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                FlightTextField(
-                    value = ifrHoodText,
-                    onValueChange = { v ->
-                        ifrHoodText = v
-                        updateRec { it.copy(ifrHoodDuration = FlightTimeCalculator.parseDurationText(v) ?: DurationValue()) }
-                    },
+                DualDurationTextField(
+                    duration = rec.ifrHoodDuration,
+                    onDurationChange = { d -> updateRec { it.copy(ifrHoodDuration = d) } },
                     label = "Sob-Capota",
                     modifier = Modifier.weight(1f)
                 )
@@ -1151,7 +1091,9 @@ private fun NewFlightCandidateCard(
                     value = milesText,
                     onValueChange = { v ->
                         milesText = v
-                        updateRec { it.copy(navigationMiles = v.replace(",", ".").toDoubleOrNull()) }
+                        val parsedMiles = v.replace(",", ".").toDoubleOrNull()
+                        lastSubmittedMiles = parsedMiles
+                        updateRec { it.copy(navigationMiles = parsedMiles) }
                     },
                     label = "Milhas (NM)",
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),

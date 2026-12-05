@@ -160,7 +160,6 @@ fun SettingsScreen(
                         value = canac,
                         onValueChange = { canac = it.filter { ch -> ch.isDigit() } },
                         label = "Código CANAC (obrigatório)",
-                        placeholder = "Ex.: 314238",
                         supportingText = {
                             Text("Apenas voos com este CANAC contam nas suas horas no Dashboard. Voos de outros CANACs também podem ser salvos para cálculo de célula, manutenção e combustível.")
                         },

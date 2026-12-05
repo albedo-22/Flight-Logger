@@ -48,6 +48,7 @@ private val DarkExtendedColors = FlightExtendedColors(
 )
 
 val LocalFlightColors = staticCompositionLocalOf { LightExtendedColors }
+val LocalIsDarkTheme = staticCompositionLocalOf { false }
 
 private val LightColors = lightColorScheme(
     primary = NavyDeep,
@@ -103,7 +104,10 @@ fun FlightLoggerTheme(
     content: @Composable () -> Unit
 ) {
     val extendedColors = if (darkTheme) DarkExtendedColors else LightExtendedColors
-    CompositionLocalProvider(LocalFlightColors provides extendedColors) {
+    CompositionLocalProvider(
+        LocalFlightColors provides extendedColors,
+        LocalIsDarkTheme provides darkTheme
+    ) {
         MaterialTheme(
             colorScheme = if (darkTheme) DarkColors else LightColors,
             content = content

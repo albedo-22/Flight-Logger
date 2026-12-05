@@ -19,7 +19,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Lock
@@ -43,10 +42,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -55,10 +54,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.flightlogger.app.domain.logic.FlightTimeCalculator
-import com.flightlogger.app.domain.model.DurationValue
+import com.flightlogger.app.domain.model.DurationOriginFormat
 import com.flightlogger.app.domain.model.FlightRecord
+import com.flightlogger.app.domain.model.FlightSource
 import com.flightlogger.app.domain.model.LogbookEnrichmentPatch
+import com.flightlogger.app.ui.DeceaPairResult
 import com.flightlogger.app.ui.components.CivStatusBadge
+import com.flightlogger.app.ui.components.DualDurationTextField
 import com.flightlogger.app.ui.components.FlightTextField
 import com.flightlogger.app.ui.components.FormSectionLabel
 import com.flightlogger.app.ui.components.InfoLine
@@ -67,9 +69,10 @@ import com.flightlogger.app.ui.components.RoleDropdownField
 import com.flightlogger.app.ui.components.RuleTransitionsEditor
 import com.flightlogger.app.ui.components.StatusPill
 import com.flightlogger.app.ui.components.ToggleableDurationChip
+import com.flightlogger.app.ui.components.UtcClockTimeTextField
 import com.flightlogger.app.ui.log.formatIsoDateBr
 import com.flightlogger.app.ui.theme.LocalFlightColors
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -81,8 +84,8 @@ fun FlightDetailScreen(
     onUpdateFlight: (FlightRecord) -> Unit,
     onEnrichCivLogbook: (LogbookEnrichmentPatch) -> Unit,
     onDeleteFlight: () -> Unit,
-    onRecalculateWithDecea: suspend (FlightRecord) -> Pair<FlightRecord, String?>,
-    onShowMessage: (String) -> Unit
+    onRecalculateLocally: (FlightRecord, String?, String?) -> FlightRecord,
+    onFetchDeceaPair: suspend (String, String, String) -> DeceaPairResult
 ) {
     var isEditing by remember(flight.id) { mutableStateOf(false) }
     var showConfirmCivDialog by remember { mutableStateOf(false) }
@@ -151,8 +154,8 @@ fun FlightDetailScreen(
                     onUpdateFlight(updated)
                     isEditing = false
                 },
-                onRecalculateWithDecea = onRecalculateWithDecea,
-                onShowMessage = onShowMessage,
+                onRecalculateLocally = onRecalculateLocally,
+                onFetchDeceaPair = onFetchDeceaPair,
                 modifier = Modifier.padding(innerPadding)
             )
         } else {
@@ -416,55 +419,76 @@ private fun FlightEditBody(
     initial: FlightRecord,
     onCancel: () -> Unit,
     onSave: (FlightRecord) -> Unit,
-    onRecalculateWithDecea: suspend (FlightRecord) -> Pair<FlightRecord, String?>,
-    onShowMessage: (String) -> Unit,
+    onRecalculateLocally: (FlightRecord, String?, String?) -> FlightRecord,
+    onFetchDeceaPair: suspend (String, String, String) -> DeceaPairResult,
     modifier: Modifier = Modifier
 ) {
-    val scope = rememberCoroutineScope()
-    var draft by remember { mutableStateOf(initial) }
-    var isRecalculating by remember { mutableStateOf(false) }
+    val flightColors = LocalFlightColors.current
+    var draft by remember(initial.id) { mutableStateOf(initial) }
+    var deceaSunriseUtc by remember(initial.id) { mutableStateOf<String?>(null) }
+    var deceaSunsetUtc by remember(initial.id) { mutableStateOf<String?>(null) }
+    var deceaNote by remember(initial.id) { mutableStateOf<String?>(null) }
+    var isFetchingDecea by remember(initial.id) { mutableStateOf(false) }
+    var hasEditedDeceaInputs by remember(initial.id) { mutableStateOf(false) }
 
-    var dayText by remember(draft.dayDuration) {
-        mutableStateOf(FlightTimeCalculator.formatDurationDisplay(draft.dayDuration, draft.dayDuration.defaultShowsDecimal()))
+    val isoDateRegex = remember { Regex("^\\d{4}-\\d{2}-\\d{2}$") }
+    val cleanDate = draft.date.trim()
+    val cleanOrig = draft.originIcao.trim().uppercase()
+    val cleanDest = draft.destinationIcao.trim().uppercase()
+
+    LaunchedEffect(cleanDate, cleanOrig, cleanDest) {
+        if (!isoDateRegex.matches(cleanDate) || cleanOrig.length < 3 || cleanDest.length < 3) {
+            deceaSunriseUtc = null
+            deceaSunsetUtc = null
+            deceaNote = null
+            isFetchingDecea = false
+            return@LaunchedEffect
+        }
+        val editedByUser = hasEditedDeceaInputs
+        if (editedByUser) {
+            isFetchingDecea = true
+            delay(450L)
+        }
+        val res = onFetchDeceaPair(cleanOrig, cleanDest, cleanDate)
+        deceaSunriseUtc = res.sunriseUtc
+        deceaSunsetUtc = res.sunsetUtc
+        deceaNote = res.note
+        isFetchingDecea = false
+        if (editedByUser) {
+            val recalc = onRecalculateLocally(draft, res.sunriseUtc, res.sunsetUtc)
+            draft = if (res.navigationMiles != null) {
+                recalc.copy(navigationMiles = res.navigationMiles)
+            } else {
+                recalc
+            }
+        }
     }
-    var nightText by remember(draft.nightDuration) {
-        mutableStateOf(FlightTimeCalculator.formatDurationDisplay(draft.nightDuration, draft.nightDuration.defaultShowsDecimal()))
-    }
-    var vfrText by remember(draft.vfrDuration) {
-        mutableStateOf(FlightTimeCalculator.formatDurationDisplay(draft.vfrDuration, draft.vfrDuration.defaultShowsDecimal()))
-    }
-    var ifrRealText by remember(draft.ifrRealDuration) {
-        mutableStateOf(FlightTimeCalculator.formatDurationDisplay(draft.ifrRealDuration, draft.ifrRealDuration.defaultShowsDecimal()))
-    }
-    var ifrHoodText by remember(draft.ifrHoodDuration) {
-        mutableStateOf(FlightTimeCalculator.formatDurationDisplay(draft.ifrHoodDuration, draft.ifrHoodDuration.defaultShowsDecimal()))
-    }
-    var totalText by remember(draft.totalDuration) {
-        mutableStateOf(FlightTimeCalculator.formatDurationDisplay(draft.totalDuration, draft.totalDuration.defaultShowsDecimal()))
-    }
-    var navText by remember(draft.navigationDuration) {
-        mutableStateOf(FlightTimeCalculator.formatDurationDisplay(draft.navigationDuration, draft.navigationDuration.defaultShowsDecimal()))
-    }
-    var milesText by remember(draft.navigationMiles) {
+
+    var milesText by remember(initial.id) {
         mutableStateOf(draft.navigationMiles?.let { String.format(Locale.US, "%.2f", it) }.orEmpty())
     }
-    var landingsText by remember { mutableStateOf(draft.landings.toString()) }
-    var cyclesText by remember { mutableStateOf(draft.cycles?.toString().orEmpty()) }
-    var pobText by remember { mutableStateOf(draft.pob?.toString().orEmpty()) }
-    var lineNumText by remember { mutableStateOf(draft.logbookLineNumber?.toString().orEmpty()) }
-    var maintRemText by remember(draft.maintenanceRemainingHours) {
+    var lastSubmittedMiles by remember(initial.id) { mutableStateOf(draft.navigationMiles) }
+    LaunchedEffect(draft.navigationMiles) {
+        if (draft.navigationMiles != lastSubmittedMiles) {
+            lastSubmittedMiles = draft.navigationMiles
+            milesText = draft.navigationMiles?.let { String.format(Locale.US, "%.2f", it) }.orEmpty()
+        }
+    }
+
+    var landingsText by remember(initial.id) { mutableStateOf(draft.landings.toString()) }
+    var cyclesText by remember(initial.id) { mutableStateOf(draft.cycles?.toString().orEmpty()) }
+    var pobText by remember(initial.id) { mutableStateOf(draft.pob?.toString().orEmpty()) }
+    var lineNumText by remember(initial.id) { mutableStateOf(draft.logbookLineNumber?.toString().orEmpty()) }
+    var maintRemText by remember(initial.id) {
         mutableStateOf(draft.maintenanceRemainingHours?.let { String.format(Locale.US, "%.1f", it) }.orEmpty())
+    }
+
+    fun updateAndRecalculate(transform: (FlightRecord) -> FlightRecord) {
+        draft = onRecalculateLocally(transform(draft), deceaSunriseUtc, deceaSunsetUtc)
     }
 
     fun buildCurrentRecord(): FlightRecord {
         return draft.copy(
-            dayDuration = FlightTimeCalculator.parseDurationText(dayText) ?: DurationValue(),
-            nightDuration = FlightTimeCalculator.parseDurationText(nightText) ?: DurationValue(),
-            vfrDuration = FlightTimeCalculator.parseDurationText(vfrText) ?: DurationValue(),
-            ifrRealDuration = FlightTimeCalculator.parseDurationText(ifrRealText) ?: DurationValue(),
-            ifrHoodDuration = FlightTimeCalculator.parseDurationText(ifrHoodText) ?: DurationValue(),
-            totalDuration = FlightTimeCalculator.parseDurationText(totalText) ?: DurationValue(),
-            navigationDuration = FlightTimeCalculator.parseDurationText(navText) ?: DurationValue(),
             navigationMiles = milesText.replace(",", ".").toDoubleOrNull(),
             landings = landingsText.toIntOrNull() ?: 1,
             cycles = cyclesText.toIntOrNull(),
@@ -485,7 +509,10 @@ private fun FlightEditBody(
 
         FlightTextField(
             value = draft.date,
-            onValueChange = { draft = draft.copy(date = it) },
+            onValueChange = { v ->
+                hasEditedDeceaInputs = true
+                draft = draft.copy(date = v)
+            },
             label = "Data (AAAA-MM-DD)",
             modifier = Modifier.fillMaxWidth()
         )
@@ -512,13 +539,19 @@ private fun FlightEditBody(
         ) {
             FlightTextField(
                 value = draft.originIcao,
-                onValueChange = { draft = draft.copy(originIcao = it.uppercase()) },
+                onValueChange = { v ->
+                    hasEditedDeceaInputs = true
+                    updateAndRecalculate { it.copy(originIcao = v.uppercase()) }
+                },
                 label = "Origem ICAO",
                 modifier = Modifier.weight(1f)
             )
             FlightTextField(
                 value = draft.destinationIcao,
-                onValueChange = { draft = draft.copy(destinationIcao = it.uppercase()) },
+                onValueChange = { v ->
+                    hasEditedDeceaInputs = true
+                    updateAndRecalculate { it.copy(destinationIcao = v.uppercase()) }
+                },
                 label = "Destino ICAO",
                 modifier = Modifier.weight(1f)
             )
@@ -552,15 +585,15 @@ private fun FlightEditBody(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlightTextField(
+            UtcClockTimeTextField(
                 value = draft.engineStartUtc.orEmpty(),
-                onValueChange = { draft = draft.copy(engineStartUtc = it) },
+                onValueChange = { v -> updateAndRecalculate { it.copy(engineStartUtc = v) } },
                 label = "Acionamento",
                 modifier = Modifier.weight(1f)
             )
-            FlightTextField(
+            UtcClockTimeTextField(
                 value = draft.takeoffUtc.orEmpty(),
-                onValueChange = { draft = draft.copy(takeoffUtc = it) },
+                onValueChange = { v -> updateAndRecalculate { it.copy(takeoffUtc = v) } },
                 label = "Decolagem",
                 modifier = Modifier.weight(1f)
             )
@@ -569,43 +602,52 @@ private fun FlightEditBody(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlightTextField(
+            UtcClockTimeTextField(
                 value = draft.landingUtc.orEmpty(),
-                onValueChange = { draft = draft.copy(landingUtc = it) },
+                onValueChange = { v -> updateAndRecalculate { it.copy(landingUtc = v) } },
                 label = "Pouso",
                 modifier = Modifier.weight(1f)
             )
-            FlightTextField(
+            UtcClockTimeTextField(
                 value = draft.engineCutoffUtc.orEmpty(),
-                onValueChange = { draft = draft.copy(engineCutoffUtc = it) },
+                onValueChange = { v -> updateAndRecalculate { it.copy(engineCutoffUtc = v) } },
                 label = "Corte",
                 modifier = Modifier.weight(1f)
             )
         }
 
-        RuleTransitionsEditor(
-            initialRule = draft.initialRule,
-            transitions = draft.ruleTransitions,
-            onInitialRuleChange = { draft = draft.copy(initialRule = it) },
-            onTransitionsChange = { draft = draft.copy(ruleTransitions = it) }
-        )
+        val hideRuleEditor = initial.source == FlightSource.LOGBOOK_PHOTO &&
+            (initial.vfrDuration.originFormat != DurationOriginFormat.CALCULATED ||
+                initial.ifrRealDuration.originFormat != DurationOriginFormat.CALCULATED)
 
-        OutlinedButton(
-            enabled = !isRecalculating,
-            onClick = {
-                scope.launch {
-                    isRecalculating = true
-                    val (recalc, note) = onRecalculateWithDecea(buildCurrentRecord())
-                    draft = recalc
-                    isRecalculating = false
-                    onShowMessage(note ?: "Tempos e distância recalculados via DECEA.")
-                }
-            },
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Icon(Icons.Default.Calculate, contentDescription = null, modifier = Modifier.size(18.dp))
-            Spacer(modifier = Modifier.width(6.dp))
-            Text(if (isRecalculating) "Consultando DECEA..." else "Recalcular Tempos & NM via DECEA")
+        if (!hideRuleEditor) {
+            RuleTransitionsEditor(
+                initialRule = draft.initialRule,
+                transitions = draft.ruleTransitions,
+                onInitialRuleChange = { rule -> updateAndRecalculate { it.copy(initialRule = rule) } },
+                onTransitionsChange = { list -> updateAndRecalculate { it.copy(ruleTransitions = list) } }
+            )
+        }
+
+        if (isFetchingDecea) {
+            Text(
+                text = "Consultando DECEA...",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.primary
+            )
+        } else if (deceaSunriseUtc != null && deceaSunsetUtc != null) {
+            Text(
+                text = "DECEA: Nascer $cleanOrig ${deceaSunriseUtc}Z · Pôr $cleanDest ${deceaSunsetUtc}Z",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.secondary
+            )
+        }
+        deceaNote?.let { note ->
+            Text(
+                text = note,
+                style = MaterialTheme.typography.bodySmall,
+                color = flightColors.warning
+            )
         }
 
         FormSectionLabel("Tempos de Voo")
@@ -614,31 +656,71 @@ private fun FlightEditBody(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlightTextField(value = dayText, onValueChange = { dayText = it }, label = "Diurno", modifier = Modifier.weight(1f))
-            FlightTextField(value = nightText, onValueChange = { nightText = it }, label = "Noturno", modifier = Modifier.weight(1f))
+            DualDurationTextField(
+                duration = draft.dayDuration,
+                onDurationChange = { draft = draft.copy(dayDuration = it) },
+                label = "Diurno",
+                modifier = Modifier.weight(1f)
+            )
+            DualDurationTextField(
+                duration = draft.nightDuration,
+                onDurationChange = { draft = draft.copy(nightDuration = it) },
+                label = "Noturno",
+                modifier = Modifier.weight(1f)
+            )
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlightTextField(value = totalText, onValueChange = { totalText = it }, label = "Total", modifier = Modifier.weight(1f))
-            FlightTextField(value = navText, onValueChange = { navText = it }, label = "Navegação", modifier = Modifier.weight(1f))
+            DualDurationTextField(
+                duration = draft.totalDuration,
+                onDurationChange = { draft = draft.copy(totalDuration = it) },
+                label = "Total",
+                modifier = Modifier.weight(1f)
+            )
+            DualDurationTextField(
+                duration = draft.navigationDuration,
+                onDurationChange = { draft = draft.copy(navigationDuration = it) },
+                label = "Navegação",
+                modifier = Modifier.weight(1f)
+            )
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlightTextField(value = vfrText, onValueChange = { vfrText = it }, label = "VFR", modifier = Modifier.weight(1f))
-            FlightTextField(value = ifrRealText, onValueChange = { ifrRealText = it }, label = "IFR Real", modifier = Modifier.weight(1f))
+            DualDurationTextField(
+                duration = draft.vfrDuration,
+                onDurationChange = { draft = draft.copy(vfrDuration = it) },
+                label = "VFR",
+                modifier = Modifier.weight(1f)
+            )
+            DualDurationTextField(
+                duration = draft.ifrRealDuration,
+                onDurationChange = { draft = draft.copy(ifrRealDuration = it) },
+                label = "IFR Real",
+                modifier = Modifier.weight(1f)
+            )
         }
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlightTextField(value = ifrHoodText, onValueChange = { ifrHoodText = it }, label = "Sob-Capota", modifier = Modifier.weight(1f))
+            DualDurationTextField(
+                duration = draft.ifrHoodDuration,
+                onDurationChange = { draft = draft.copy(ifrHoodDuration = it) },
+                label = "Sob-Capota",
+                modifier = Modifier.weight(1f)
+            )
             FlightTextField(
                 value = milesText,
-                onValueChange = { milesText = it },
+                onValueChange = { v ->
+                    milesText = v
+                    val parsedMiles = v.replace(",", ".").toDoubleOrNull()
+                    lastSubmittedMiles = parsedMiles
+                    draft = draft.copy(navigationMiles = parsedMiles)
+                },
                 label = "Milhas (NM)",
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.weight(1f)
@@ -818,13 +900,13 @@ private fun LogbookOnlyEditBody(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlightTextField(
+            UtcClockTimeTextField(
                 value = patch.engineStartUtc.orEmpty(),
                 onValueChange = { patch = patch.copy(engineStartUtc = it) },
                 label = "Acionamento",
                 modifier = Modifier.weight(1f)
             )
-            FlightTextField(
+            UtcClockTimeTextField(
                 value = patch.takeoffUtc.orEmpty(),
                 onValueChange = { patch = patch.copy(takeoffUtc = it) },
                 label = "Decolagem",
@@ -836,13 +918,13 @@ private fun LogbookOnlyEditBody(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            FlightTextField(
+            UtcClockTimeTextField(
                 value = patch.landingUtc.orEmpty(),
                 onValueChange = { patch = patch.copy(landingUtc = it) },
                 label = "Pouso",
                 modifier = Modifier.weight(1f)
             )
-            FlightTextField(
+            UtcClockTimeTextField(
                 value = patch.engineCutoffUtc.orEmpty(),
                 onValueChange = { patch = patch.copy(engineCutoffUtc = it) },
                 label = "Corte",
