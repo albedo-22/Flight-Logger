@@ -194,6 +194,14 @@ class LogbookPageProcessor(
                 photoUri = photoUriString
             )
 
+            val geminiAlertNote = line.alertaLeitura?.trim()?.takeIf { it.isNotEmpty() }
+            val geminiAlertFields = if (geminiAlertNote != null) {
+                LogbookValidationEngine.inferAffectedFieldsFromGeminiAlert(
+                    note = geminiAlertNote,
+                    explicitKeys = line.camposAlerta
+                )
+            } else emptySet()
+
             val writtenTotals = ExtractedWrittenTotals(
                 diurno = FlightTimeCalculator.parseDurationText(line.diurno),
                 noturno = FlightTimeCalculator.parseDurationText(line.noturno),
@@ -201,7 +209,8 @@ class LogbookPageProcessor(
                 ifrReal = FlightTimeCalculator.parseDurationText(line.ifrReal),
                 ifrSobCapota = FlightTimeCalculator.parseDurationText(line.ifrSobCapota),
                 total = FlightTimeCalculator.parseDurationText(line.total),
-                geminiAlertNote = line.alertaLeitura?.trim()?.takeIf { it.isNotEmpty() }
+                geminiAlertNote = geminiAlertNote,
+                geminiAlertFields = geminiAlertFields
             )
 
             draftLines.add(
@@ -284,7 +293,8 @@ class LogbookPageProcessor(
                         calculationBase = settings.calculationBase,
                         deceaOriginSunriseUtc = completedRecord.second,
                         deceaDestSunsetUtc = completedRecord.third,
-                        geminiAlertNote = draftItem.writtenTotals.geminiAlertNote
+                        geminiAlertNote = draftItem.writtenTotals.geminiAlertNote,
+                        geminiAlertFields = draftItem.writtenTotals.geminiAlertFields
                     )
                     ReviewFlightCandidate(
                         lineNumber = draftItem.lineNumber,

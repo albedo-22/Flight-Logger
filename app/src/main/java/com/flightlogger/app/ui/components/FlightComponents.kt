@@ -34,6 +34,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -65,6 +66,15 @@ import com.flightlogger.app.ui.theme.LocalIsDarkTheme
 import java.time.LocalTime
 import java.time.ZoneOffset
 import java.util.Locale
+
+@Composable
+private fun flightTextFieldColors() = OutlinedTextFieldDefaults.colors(
+    errorTextColor = MaterialTheme.colorScheme.error,
+    errorBorderColor = MaterialTheme.colorScheme.error,
+    errorLabelColor = MaterialTheme.colorScheme.error,
+    errorTrailingIconColor = MaterialTheme.colorScheme.error,
+    errorCursorColor = MaterialTheme.colorScheme.error
+)
 
 @Composable
 fun FlightTextField(
@@ -110,6 +120,7 @@ fun FlightTextField(
         trailingIcon = trailingIcon,
         visualTransformation = visualTransformation,
         keyboardOptions = keyboardOptions,
+        colors = flightTextFieldColors(),
         shape = RoundedCornerShape(12.dp),
         modifier = modifier
     )
@@ -193,7 +204,8 @@ fun UtcClockTimeTextField(
     onValueChange: (String) -> Unit,
     label: String,
     modifier: Modifier = Modifier,
-    placeholder: String? = null
+    placeholder: String? = null,
+    isError: Boolean = false
 ) {
     val context = LocalContext.current
     val isDarkTheme = LocalIsDarkTheme.current
@@ -264,6 +276,8 @@ fun UtcClockTimeTextField(
             }
         },
         singleLine = true,
+        isError = isError,
+        colors = flightTextFieldColors(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
         shape = RoundedCornerShape(12.dp),
         modifier = modifier
@@ -348,7 +362,8 @@ fun DualDurationTextField(
     duration: DurationValue,
     onDurationChange: (DurationValue) -> Unit,
     label: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isError: Boolean = false
 ) {
     val context = LocalContext.current
     val isDarkTheme = LocalIsDarkTheme.current
@@ -388,6 +403,7 @@ fun DualDurationTextField(
             }
         },
         label = label,
+        isError = isError,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
         trailingIcon = {
             IconButton(

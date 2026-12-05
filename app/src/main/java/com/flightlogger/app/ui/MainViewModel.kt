@@ -431,7 +431,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     calculationBase = settings.value.calculationBase,
                     deceaOriginSunriseUtc = cand.deceaOriginSunriseUtc,
                     deceaDestSunsetUtc = cand.deceaDestSunsetUtc,
-                    geminiAlertNote = cand.writtenTotals?.geminiAlertNote
+                    geminiAlertNote = cand.writtenTotals?.geminiAlertNote,
+                    geminiAlertFields = cand.writtenTotals?.geminiAlertFields.orEmpty()
                 )
             }
             PhotoMatchAction.SKIP_DUPLICATE -> emptyList()

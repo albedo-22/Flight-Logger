@@ -5,7 +5,40 @@ import com.flightlogger.app.domain.model.DurationOriginFormat
 import com.flightlogger.app.domain.model.DurationValue
 import com.flightlogger.app.domain.model.FlightRecord
 import com.flightlogger.app.domain.model.LogbookEnrichmentPatch
+import java.text.Normalizer
+import java.util.Locale
 import kotlin.math.abs
+
+enum class ReviewField {
+    DATE,
+    AIRCRAFT_REGISTRATION,
+    AIRCRAFT_MODEL,
+    ORIGIN_ICAO,
+    DESTINATION_ICAO,
+    ENGINE_START_UTC,
+    TAKEOFF_UTC,
+    LANDING_UTC,
+    ENGINE_CUTOFF_UTC,
+    DAY_DURATION,
+    NIGHT_DURATION,
+    TOTAL_DURATION,
+    NAVIGATION_DURATION,
+    VFR_DURATION,
+    IFR_REAL_DURATION,
+    IFR_HOOD_DURATION,
+    FUEL_TOTAL,
+    POB,
+    CARGO,
+    LANDINGS,
+    CYCLES,
+    NATUREZA,
+    LOGBOOK_NUMBER,
+    LOGBOOK_PAGE,
+    LOGBOOK_LINE,
+    MAINTENANCE_NEXT_TYPE,
+    MAINTENANCE_NEXT_AT,
+    MAINTENANCE_REMAINING
+}
 
 data class ExtractedWrittenTotals(
     val diurno: DurationValue? = null,
@@ -14,13 +47,15 @@ data class ExtractedWrittenTotals(
     val ifrReal: DurationValue? = null,
     val ifrSobCapota: DurationValue? = null,
     val total: DurationValue? = null,
-    val geminiAlertNote: String? = null
+    val geminiAlertNote: String? = null,
+    val geminiAlertFields: Set<ReviewField> = emptySet()
 )
 
 data class ValidationWarning(
     val field: String,
     val message: String,
-    val isCritical: Boolean = false
+    val isCritical: Boolean = false,
+    val affectedFields: Set<ReviewField> = emptySet()
 )
 
 object LogbookValidationEngine {
@@ -52,20 +87,119 @@ object LogbookValidationEngine {
     private fun tolNote(toleranceMinutes: Int): String =
         if (toleranceMinutes > 0) " (tolerância ±$toleranceMinutes min)" else ""
 
+    private fun stripAccents(input: String): String {
+        val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
+        return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+    }
+
+    private fun mapExplicitAlertKey(rawKey: String): ReviewField? {
+        val normalized = stripAccents(rawKey.trim().lowercase(Locale.US))
+            .replace(Regex("[^a-z0-9]"), "")
+        return when (normalized) {
+            "data", "date" -> ReviewField.DATE
+            "marcas", "matricula" -> ReviewField.AIRCRAFT_REGISTRATION
+            "modelo" -> ReviewField.AIRCRAFT_MODEL
+            "origemicao", "origem" -> ReviewField.ORIGIN_ICAO
+            "destinoicao", "destino" -> ReviewField.DESTINATION_ICAO
+            "partidautc", "partida", "acionamento", "acion", "enginestartutc" -> ReviewField.ENGINE_START_UTC
+            "decolagemutc", "decolagem", "decol", "takeoffutc" -> ReviewField.TAKEOFF_UTC
+            "pousoutc", "pouso", "landingutc" -> ReviewField.LANDING_UTC
+            "corteutc", "corte", "enginecutoffutc" -> ReviewField.ENGINE_CUTOFF_UTC
+            "diurno" -> ReviewField.DAY_DURATION
+            "noturno" -> ReviewField.NIGHT_DURATION
+            "total" -> ReviewField.TOTAL_DURATION
+            "navegacao" -> ReviewField.NAVIGATION_DURATION
+            "vfr" -> ReviewField.VFR_DURATION
+            "ifrreal", "ifr" -> ReviewField.IFR_REAL_DURATION
+            "ifrsobcapota", "sobcapota", "capota" -> ReviewField.IFR_HOOD_DURATION
+            "combustiveltotal", "combustivel" -> ReviewField.FUEL_TOTAL
+            "pob" -> ReviewField.POB
+            "carga" -> ReviewField.CARGO
+            "pousos" -> ReviewField.LANDINGS
+            "ciclos" -> ReviewField.CYCLES
+            "natureza" -> ReviewField.NATUREZA
+            "diarionumero", "diario" -> ReviewField.LOGBOOK_NUMBER
+            "paginanumero", "pagina" -> ReviewField.LOGBOOK_PAGE
+            "linhanumero", "linha" -> ReviewField.LOGBOOK_LINE
+            "tipoproximamanutencao", "proximamanutencao" -> ReviewField.MAINTENANCE_NEXT_TYPE
+            "horasproximamanutencao", "celulaprox" -> ReviewField.MAINTENANCE_NEXT_AT
+            "manutencaodisponivel", "manutdisp" -> ReviewField.MAINTENANCE_REMAINING
+            else -> null
+        }
+    }
+
+    private fun matchKeywordFields(normalizedText: String): Set<ReviewField> {
+        val matched = mutableSetOf<ReviewField>()
+        if (Regex("\\b(corte|corteutc)\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.ENGINE_CUTOFF_UTC)
+        if (Regex("\\b(acionamento|acion\\.?|partida|partidautc)\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.ENGINE_START_UTC)
+        if (Regex("\\b(decolagem|decol\\.?|decolagemutc)\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.TAKEOFF_UTC)
+        if (Regex("\\b(pouso|pousoutc)\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.LANDING_UTC)
+        if (Regex("\\bpousos\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.LANDINGS)
+        if (Regex("\\bciclos?\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.CYCLES)
+        if (Regex("\\bdiurno\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.DAY_DURATION)
+        if (Regex("\\bnoturno\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.NIGHT_DURATION)
+        if (Regex("\\btotal\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.TOTAL_DURATION)
+        if (Regex("\\bnavegacao\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.NAVIGATION_DURATION)
+        if (Regex("\\bvfr\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.VFR_DURATION)
+        val hasHood = Regex("\\b(sob[\\s-]?capota|capota|ifrsobcapota)\\b").containsMatchIn(normalizedText)
+        if (hasHood) matched.add(ReviewField.IFR_HOOD_DURATION)
+        if (Regex("\\b(ifr\\s*real|ifrreal)\\b").containsMatchIn(normalizedText) ||
+            (!hasHood && Regex("\\bifr\\b").containsMatchIn(normalizedText))
+        ) {
+            matched.add(ReviewField.IFR_REAL_DURATION)
+        }
+        if (Regex("\\bcombustivel\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.FUEL_TOTAL)
+        if (Regex("\\bpob\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.POB)
+        if (Regex("\\bcarga\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.CARGO)
+        if (Regex("\\bnatureza\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.NATUREZA)
+        if (Regex("\\borigem\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.ORIGIN_ICAO)
+        if (Regex("\\bdestino\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.DESTINATION_ICAO)
+        if (Regex("\\bdata\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.DATE)
+        if (Regex("\\b(matricula|marcas)\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.AIRCRAFT_REGISTRATION)
+        if (Regex("\\bmodelo\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.AIRCRAFT_MODEL)
+        return matched
+    }
+
+    fun inferAffectedFieldsFromGeminiAlert(
+        note: String?,
+        explicitKeys: List<String>? = null
+    ): Set<ReviewField> {
+        val explicitMapped = explicitKeys.orEmpty()
+            .mapNotNull { mapExplicitAlertKey(it) }
+            .toSet()
+        if (explicitMapped.isNotEmpty()) return explicitMapped
+
+        val cleanNote = note?.trim()?.takeIf { it.isNotEmpty() } ?: return emptySet()
+        val normalizedFull = stripAccents(cleanNote.lowercase(Locale.US))
+        val contextSplitRegex = Regex("\\b(considerando|levando em conta|baseado|comparado|em relacao|tendo em vista)\\b")
+        val splitMatch = contextSplitRegex.find(normalizedFull)
+        val primaryClause = if (splitMatch != null) {
+            normalizedFull.substring(0, splitMatch.range.first)
+        } else {
+            normalizedFull
+        }
+
+        val primaryMatched = matchKeywordFields(primaryClause)
+        return primaryMatched.ifEmpty { matchKeywordFields(normalizedFull) }
+    }
+
     private fun validateClockSequence(
         startUtc: String?,
         takeoffUtc: String?,
         landingUtc: String?,
         cutoffUtc: String?,
-        geminiNote: String?
+        geminiNote: String?,
+        geminiAlertFields: Set<ReviewField> = emptySet()
     ): List<ValidationWarning> {
         val warnings = mutableListOf<ValidationWarning>()
         geminiNote?.trim()?.takeIf { it.isNotEmpty() }?.let { note ->
+            val affected = geminiAlertFields.ifEmpty { inferAffectedFieldsFromGeminiAlert(note) }
             warnings.add(
                 ValidationWarning(
                     field = "Leitura OCR",
                     message = "Gemini Vision: $note",
-                    isCritical = false
+                    isCritical = false,
+                    affectedFields = affected
                 )
             )
         }
@@ -82,7 +216,8 @@ object LogbookValidationEngine {
                     ValidationWarning(
                         field = "Horários",
                         message = "Horários Acion. ($start) → Corte ($cutoff) resultam em ${FlightTimeCalculator.formatMinutesToHhmm(totalMin)}; verifique possível erro de leitura.",
-                        isCritical = true
+                        isCritical = true,
+                        affectedFields = setOf(ReviewField.ENGINE_START_UTC, ReviewField.ENGINE_CUTOFF_UTC)
                     )
                 )
             } else if (takeoff != null && landing != null && totalMin != null && totalMin in 1..(16 * 60)) {
@@ -94,7 +229,13 @@ object LogbookValidationEngine {
                         ValidationWarning(
                             field = "Sequência",
                             message = "Sequência de horários incoerente (Acion. $start · Decol. $takeoff · Pouso $landing · Corte $cutoff). Verifique se algum dígito foi lido errado.",
-                            isCritical = true
+                            isCritical = true,
+                            affectedFields = setOf(
+                                ReviewField.ENGINE_START_UTC,
+                                ReviewField.TAKEOFF_UTC,
+                                ReviewField.LANDING_UTC,
+                                ReviewField.ENGINE_CUTOFF_UTC
+                            )
                         )
                     )
                 }
@@ -123,7 +264,8 @@ object LogbookValidationEngine {
                 takeoffUtc = patch.takeoffUtc,
                 landingUtc = patch.landingUtc,
                 cutoffUtc = patch.engineCutoffUtc,
-                geminiNote = writtenTotals?.geminiAlertNote
+                geminiNote = writtenTotals?.geminiAlertNote,
+                geminiAlertFields = writtenTotals?.geminiAlertFields.orEmpty()
             )
         )
 
@@ -135,7 +277,8 @@ object LogbookValidationEngine {
                 ValidationWarning(
                     field = "Acion. → Corte",
                     message = "Acion.→Corte (${FlightTimeCalculator.formatMinutesToHhmm(clockTotalMin)}) diverge do Total na CIV (${FlightTimeCalculator.formatMinutesToHhmm(civTotalMin)}) em ${formatSignedDiff(diff)}.",
-                    isCritical = true
+                    isCritical = true,
+                    affectedFields = setOf(ReviewField.ENGINE_START_UTC, ReviewField.ENGINE_CUTOFF_UTC)
                 )
             )
         }
@@ -153,7 +296,8 @@ object LogbookValidationEngine {
                 ValidationWarning(
                     field = "Decol. → Pouso",
                     message = "Decol.→Pouso (${FlightTimeCalculator.formatMinutesToHhmm(clockNavMin)}) diverge da Navegação na CIV (${FlightTimeCalculator.formatMinutesToHhmm(civNavMin)}) em ${formatSignedDiff(diff)}.",
-                    isCritical = true
+                    isCritical = true,
+                    affectedFields = setOf(ReviewField.TAKEOFF_UTC, ReviewField.LANDING_UTC)
                 )
             )
         }
@@ -164,6 +308,7 @@ object LogbookValidationEngine {
             fieldLabel: String,
             written: DurationValue?,
             civMinutes: Int,
+            affectedField: ReviewField,
             criticalIfMismatch: Boolean = false
         ) {
             val wMin = written?.minutes ?: return
@@ -174,13 +319,14 @@ object LogbookValidationEngine {
                     ValidationWarning(
                         field = fieldLabel,
                         message = "$fieldLabel da foto (${formatWritten(written)}) diverge da CIV (${FlightTimeCalculator.formatMinutesToHhmm(civMinutes)}) em ${formatSignedDiff(diff)}${tolNote(tol)}.",
-                        isCritical = criticalIfMismatch
+                        isCritical = criticalIfMismatch,
+                        affectedFields = setOf(affectedField)
                     )
                 )
             }
         }
 
-        checkWrittenAgainstCiv("TOTAL", totals.total, civTotalMin, criticalIfMismatch = true)
+        checkWrittenAgainstCiv("TOTAL", totals.total, civTotalMin, ReviewField.TOTAL_DURATION, criticalIfMismatch = true)
 
         val civDayMin = civFlight.dayDuration.minutes ?: 0
         val civNightMin = civFlight.nightDuration.minutes ?: 0
@@ -188,47 +334,51 @@ object LogbookValidationEngine {
         val civIfrRealMin = civFlight.ifrRealDuration.minutes ?: 0
         val civIfrHoodMin = civFlight.ifrHoodDuration.minutes ?: 0
 
-        checkWrittenAgainstCiv("Diurno", totals.diurno, civDayMin)
+        checkWrittenAgainstCiv("Diurno", totals.diurno, civDayMin, ReviewField.DAY_DURATION)
         if (totals.diurno?.minutes == null && totals.noturno?.minutes != null && civDayMin > 0) {
             warnings.add(
                 ValidationWarning(
                     field = "Diurno",
                     message = "Diurno não lido na foto, mas a CIV possui ${FlightTimeCalculator.formatMinutesToHhmm(civDayMin)} diurno.",
-                    isCritical = false
+                    isCritical = false,
+                    affectedFields = setOf(ReviewField.DAY_DURATION)
                 )
             )
         }
 
-        checkWrittenAgainstCiv("Noturno", totals.noturno, civNightMin)
+        checkWrittenAgainstCiv("Noturno", totals.noturno, civNightMin, ReviewField.NIGHT_DURATION)
         if (totals.noturno?.minutes == null && totals.diurno?.minutes != null && civNightMin > 0) {
             warnings.add(
                 ValidationWarning(
                     field = "Noturno",
                     message = "Noturno não lido na foto, mas a CIV possui ${FlightTimeCalculator.formatMinutesToHhmm(civNightMin)} noturno.",
-                    isCritical = false
+                    isCritical = false,
+                    affectedFields = setOf(ReviewField.NIGHT_DURATION)
                 )
             )
         }
 
-        checkWrittenAgainstCiv("VFR", totals.vfr, civVfrMin)
-        checkWrittenAgainstCiv("IFR Real", totals.ifrReal, civIfrRealMin)
+        checkWrittenAgainstCiv("VFR", totals.vfr, civVfrMin, ReviewField.VFR_DURATION)
+        checkWrittenAgainstCiv("IFR Real", totals.ifrReal, civIfrRealMin, ReviewField.IFR_REAL_DURATION)
         if (totals.ifrReal?.minutes == null && totals.vfr?.minutes != null && civIfrRealMin > 0) {
             warnings.add(
                 ValidationWarning(
                     field = "IFR Real",
                     message = "IFR Real não lido na foto, mas a CIV possui ${FlightTimeCalculator.formatMinutesToHhmm(civIfrRealMin)}.",
-                    isCritical = false
+                    isCritical = false,
+                    affectedFields = setOf(ReviewField.IFR_REAL_DURATION)
                 )
             )
         }
 
-        checkWrittenAgainstCiv("IFR Capota", totals.ifrSobCapota, civIfrHoodMin)
+        checkWrittenAgainstCiv("IFR Capota", totals.ifrSobCapota, civIfrHoodMin, ReviewField.IFR_HOOD_DURATION)
         if (totals.ifrSobCapota?.minutes == null && (totals.vfr?.minutes != null || totals.ifrReal?.minutes != null) && civIfrHoodMin > 0) {
             warnings.add(
                 ValidationWarning(
                     field = "IFR Capota",
                     message = "IFR Capota não lido na foto, mas a CIV possui ${FlightTimeCalculator.formatMinutesToHhmm(civIfrHoodMin)}.",
-                    isCritical = false
+                    isCritical = false,
+                    affectedFields = setOf(ReviewField.IFR_HOOD_DURATION)
                 )
             )
         }
@@ -249,7 +399,8 @@ object LogbookValidationEngine {
         calculationBase: CalculationBase,
         deceaOriginSunriseUtc: String?,
         deceaDestSunsetUtc: String?,
-        geminiAlertNote: String? = null
+        geminiAlertNote: String? = null,
+        geminiAlertFields: Set<ReviewField> = emptySet()
     ): List<ValidationWarning> {
         val warnings = mutableListOf<ValidationWarning>()
         warnings.addAll(
@@ -258,7 +409,8 @@ object LogbookValidationEngine {
                 takeoffUtc = record.takeoffUtc,
                 landingUtc = record.landingUtc,
                 cutoffUtc = record.engineCutoffUtc,
-                geminiNote = geminiAlertNote
+                geminiNote = geminiAlertNote,
+                geminiAlertFields = geminiAlertFields
             )
         )
 
@@ -282,7 +434,8 @@ object LogbookValidationEngine {
                     ValidationWarning(
                         field = "TOTAL",
                         message = "TOTAL (${formatWritten(record.totalDuration)}) diverge de Acion.→Corte (${FlightTimeCalculator.formatMinutesToHhmm(clockTotalMin)}) em ${formatSignedDiff(diff)}${tolNote(tol)}.",
-                        isCritical = true
+                        isCritical = true,
+                        affectedFields = setOf(ReviewField.TOTAL_DURATION)
                     )
                 )
             }
@@ -303,7 +456,8 @@ object LogbookValidationEngine {
                     ValidationWarning(
                         field = "Diurno/Noturno",
                         message = "Diurno + Noturno (${FlightTimeCalculator.formatMinutesToHhmm(sumDN)}) diverge de $baseLabel (${FlightTimeCalculator.formatMinutesToHhmm(baseMin)}) em ${formatSignedDiff(diff)}${tolNote(tol)}.",
-                        isCritical = false
+                        isCritical = false,
+                        affectedFields = setOf(ReviewField.DAY_DURATION, ReviewField.NIGHT_DURATION)
                     )
                 )
             }
@@ -327,7 +481,8 @@ object LogbookValidationEngine {
                             ValidationWarning(
                                 field = "Diurno (DECEA)",
                                 message = "Diurno (${formatWritten(record.dayDuration)}) diverge do cálculo DECEA (${FlightTimeCalculator.formatMinutesToHhmm(deceaDay)}, pôr ${deceaDestSunsetUtc}Z) em ${formatSignedDiff(diff)}${tolNote(tol)}.",
-                                isCritical = false
+                                isCritical = false,
+                                affectedFields = setOf(ReviewField.DAY_DURATION)
                             )
                         )
                     }
@@ -341,7 +496,8 @@ object LogbookValidationEngine {
                             ValidationWarning(
                                 field = "Noturno (DECEA)",
                                 message = "Noturno (${formatWritten(record.nightDuration)}) diverge do cálculo DECEA (${FlightTimeCalculator.formatMinutesToHhmm(deceaNight)}) em ${formatSignedDiff(diff)}${tolNote(tol)}.",
-                                isCritical = false
+                                isCritical = false,
+                                affectedFields = setOf(ReviewField.NIGHT_DURATION)
                             )
                         )
                     }
@@ -351,7 +507,8 @@ object LogbookValidationEngine {
                         ValidationWarning(
                             field = "Noturno (DECEA)",
                             message = "Noturno em branco, mas o DECEA indica ${FlightTimeCalculator.formatMinutesToHhmm(deceaNight)} noturno (pôr do sol ${deceaDestSunsetUtc}Z).",
-                            isCritical = false
+                            isCritical = false,
+                            affectedFields = setOf(ReviewField.NIGHT_DURATION)
                         )
                     )
                 }
@@ -373,7 +530,8 @@ object LogbookValidationEngine {
                     ValidationWarning(
                         field = "VFR/IFR",
                         message = "VFR + IFR (${FlightTimeCalculator.formatMinutesToHhmm(sumRule)}) diverge de $baseLabel (${FlightTimeCalculator.formatMinutesToHhmm(baseMin)}) em ${formatSignedDiff(diff)}${tolNote(tol)}.",
-                        isCritical = false
+                        isCritical = false,
+                        affectedFields = setOf(ReviewField.VFR_DURATION, ReviewField.IFR_REAL_DURATION)
                     )
                 )
             }
@@ -387,7 +545,8 @@ object LogbookValidationEngine {
                     ValidationWarning(
                         field = "IFR Capota",
                         message = "IFR Capota (${formatWritten(record.ifrHoodDuration)}) excede $baseLabel (${FlightTimeCalculator.formatMinutesToHhmm(baseMin)}).",
-                        isCritical = false
+                        isCritical = false,
+                        affectedFields = setOf(ReviewField.IFR_HOOD_DURATION)
                     )
                 )
             }

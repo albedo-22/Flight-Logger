@@ -52,7 +52,8 @@ data class ExtractedLogbookLine(
     val funcaoCodigo: String? = null,
     val observacao: String? = null,
     val ocorrencia: String? = null,
-    val alertaLeitura: String? = null
+    val alertaLeitura: String? = null,
+    val camposAlerta: List<String>? = null
 )
 
 data class ExtractedOccurrenceItem(
@@ -261,7 +262,7 @@ Regras críticas:
 10. DUPLA CONFERÊNCIA DE LEITURA (anti-erro de dígitos):
    - Reconfira com atenção extrema os horários de relógio ("partidaUtc", "decolagemUtc", "pousoUtc", "corteUtc") e os totalizadores ("diurno", "noturno", "vfr", "ifrReal", "ifrSobCapota", "total"), verificando confusões comuns de caligrafia entre 1/7, 3/8, 5/6, 0/6/9.
    - NUNCA invente, arredonde ou corrija valores por conta própria se eles estiverem escritos no papel: transcreva fielmente o que está escrito na foto.
-   - Caso perceba algum dígito borrado/ambíguo ou que os totalizadores manuscritos conflitam visivelmente com os horários de Acionamento/Decolagem/Pouso/Corte da linha, preencha "voos[i].alertaLeitura" com uma explicação objetiva (ex.: "Dígito da decolagem ambíguo 16:57 vs 16:51" ou "Total escrito 0.8 parece não bater com 16:47-17:25"). Se estiver tudo nítido e coerente, retorne "alertaLeitura": null.
+   - Caso perceba algum dígito borrado/ambíguo ou que os totalizadores manuscritos conflitam visivelmente com os horários de Acionamento/Decolagem/Pouso/Corte da linha, preencha "voos[i].alertaLeitura" com uma explicação objetiva (ex.: "Dígito da decolagem ambíguo 16:57 vs 16:51" ou "Total escrito 0.8 parece não bater com 16:47-17:25") E preencha "voos[i].camposAlerta" com um array JSON contendo APENAS a(s) chave(s) exata(s) do(s) campo(s) com conflito/ambiguidade (ex.: ["corteUtc"], ["decolagemUtc"], ["total"]). Se estiver tudo nítido e coerente, retorne "alertaLeitura": null e "camposAlerta": [].
 
 Retorne APENAS um JSON válido com esta estrutura exata:
 {
@@ -316,7 +317,8 @@ Retorne APENAS um JSON válido com esta estrutura exata:
       "funcaoCodigo": "P1",
       "observacao": null,
       "ocorrencia": null,
-      "alertaLeitura": null
+      "alertaLeitura": null,
+      "camposAlerta": []
     }
   ]
 }

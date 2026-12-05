@@ -63,6 +63,7 @@ import com.flightlogger.app.data.remote.ReviewVorCheckDraft
 import com.flightlogger.app.domain.logic.AircraftHealthEvaluator
 import com.flightlogger.app.domain.logic.FlightTimeCalculator
 import com.flightlogger.app.domain.logic.PhotoMatchAction
+import com.flightlogger.app.domain.logic.ReviewField
 import com.flightlogger.app.domain.logic.ValidationWarning
 import com.flightlogger.app.domain.model.FlightRecord
 import com.flightlogger.app.domain.model.LogbookEnrichmentPatch
@@ -423,6 +424,9 @@ private fun EnrichCivCandidateCard(
     val civ = candidate.matchedCivFlight!!
     val patch = candidate.enrichmentPatch
     val flightColors = LocalFlightColors.current
+    val conflictFields = remember(candidate.validationWarnings) {
+        candidate.validationWarnings.flatMap { it.affectedFields }.toSet()
+    }
     var showCivChooser by remember { mutableStateOf(false) }
 
     var pobText by remember(patch.pob) { mutableStateOf(patch.pob?.toString().orEmpty()) }
@@ -572,12 +576,14 @@ private fun EnrichCivCandidateCard(
                     value = patch.engineStartUtc.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(engineStartUtc = v) } },
                     label = "Acionamento",
+                    isError = ReviewField.ENGINE_START_UTC in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 UtcClockTimeTextField(
                     value = patch.takeoffUtc.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(takeoffUtc = v) } },
                     label = "Decolagem",
+                    isError = ReviewField.TAKEOFF_UTC in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -590,12 +596,14 @@ private fun EnrichCivCandidateCard(
                     value = patch.landingUtc.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(landingUtc = v) } },
                     label = "Pouso",
+                    isError = ReviewField.LANDING_UTC in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 UtcClockTimeTextField(
                     value = patch.engineCutoffUtc.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(engineCutoffUtc = v) } },
                     label = "Corte",
+                    isError = ReviewField.ENGINE_CUTOFF_UTC in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -610,12 +618,14 @@ private fun EnrichCivCandidateCard(
                     value = patch.fuelTotal.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(fuelTotal = v) } },
                     label = "Combustível",
+                    isError = ReviewField.FUEL_TOTAL in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 FlightTextField(
                     value = patch.cargo.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(cargo = v) } },
                     label = "Carga",
+                    isError = ReviewField.CARGO in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -631,6 +641,7 @@ private fun EnrichCivCandidateCard(
                         updatePatch { it.copy(pob = v.toIntOrNull()) }
                     },
                     label = "POB",
+                    isError = ReviewField.POB in conflictFields,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f)
                 )
@@ -641,6 +652,7 @@ private fun EnrichCivCandidateCard(
                         updatePatch { it.copy(cycles = v.toIntOrNull()) }
                     },
                     label = "Ciclos",
+                    isError = ReviewField.CYCLES in conflictFields,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f)
                 )
@@ -654,12 +666,14 @@ private fun EnrichCivCandidateCard(
                     value = patch.natureza.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(natureza = v) } },
                     label = "Natureza",
+                    isError = ReviewField.NATUREZA in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 FlightTextField(
                     value = patch.logbookNumber.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(logbookNumber = v) } },
                     label = "Diário Nº",
+                    isError = ReviewField.LOGBOOK_NUMBER in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -672,6 +686,7 @@ private fun EnrichCivCandidateCard(
                     value = patch.logbookPageNumber.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(logbookPageNumber = v) } },
                     label = "Página",
+                    isError = ReviewField.LOGBOOK_PAGE in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 FlightTextField(
@@ -682,6 +697,7 @@ private fun EnrichCivCandidateCard(
                         updatePatch { it.copy(logbookLineNumber = digits.toIntOrNull()) }
                     },
                     label = "Linha",
+                    isError = ReviewField.LOGBOOK_LINE in conflictFields,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f)
                 )
@@ -697,6 +713,7 @@ private fun EnrichCivCandidateCard(
                     value = patch.maintenanceNextType.orEmpty(),
                     onValueChange = { v -> updatePatch { it.copy(maintenanceNextType = v) } },
                     label = "Próx. Manut.",
+                    isError = ReviewField.MAINTENANCE_NEXT_TYPE in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 FlightTextField(
@@ -706,6 +723,7 @@ private fun EnrichCivCandidateCard(
                         updatePatch { it.copy(maintenanceNextAtHours = v.replace(",", ".").toDoubleOrNull()) }
                     },
                     label = "Célula Próx. (H)",
+                    isError = ReviewField.MAINTENANCE_NEXT_AT in conflictFields,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f)
                 )
@@ -718,6 +736,7 @@ private fun EnrichCivCandidateCard(
                     updatePatch { it.copy(maintenanceRemainingHours = v.replace(",", ".").toDoubleOrNull()) }
                 },
                 label = "Manut. Disponível (H)",
+                isError = ReviewField.MAINTENANCE_REMAINING in conflictFields,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 modifier = Modifier.fillMaxWidth()
             )
@@ -743,6 +762,9 @@ private fun NewFlightCandidateCard(
 ) {
     val rec = candidate.record
     val flightColors = LocalFlightColors.current
+    val conflictFields = remember(candidate.validationWarnings) {
+        candidate.validationWarnings.flatMap { it.affectedFields }.toSet()
+    }
     var showLinkCivMenu by remember { mutableStateOf(false) }
 
     var milesText by remember {
@@ -906,6 +928,7 @@ private fun NewFlightCandidateCard(
                 value = rec.date,
                 onValueChange = { v -> updateRec { it.copy(date = v) } },
                 label = "Data (AAAA-MM-DD)",
+                isError = ReviewField.DATE in conflictFields,
                 modifier = Modifier.fillMaxWidth()
             )
 
@@ -917,12 +940,14 @@ private fun NewFlightCandidateCard(
                     value = rec.aircraftRegistration,
                     onValueChange = { v -> updateRec { it.copy(aircraftRegistration = v.uppercase()) } },
                     label = "Matrícula",
+                    isError = ReviewField.AIRCRAFT_REGISTRATION in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 FlightTextField(
                     value = rec.aircraftModel,
                     onValueChange = { v -> updateRec { it.copy(aircraftModel = v.uppercase()) } },
                     label = "Modelo",
+                    isError = ReviewField.AIRCRAFT_MODEL in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -935,12 +960,14 @@ private fun NewFlightCandidateCard(
                     value = rec.originIcao,
                     onValueChange = { v -> updateRec { it.copy(originIcao = v.uppercase()) } },
                     label = "Origem ICAO",
+                    isError = ReviewField.ORIGIN_ICAO in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 FlightTextField(
                     value = rec.destinationIcao,
                     onValueChange = { v -> updateRec { it.copy(destinationIcao = v.uppercase()) } },
                     label = "Destino ICAO",
+                    isError = ReviewField.DESTINATION_ICAO in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -960,12 +987,14 @@ private fun NewFlightCandidateCard(
                     value = rec.engineStartUtc.orEmpty(),
                     onValueChange = { v -> updateRec { it.copy(engineStartUtc = v) } },
                     label = "Acionamento",
+                    isError = ReviewField.ENGINE_START_UTC in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 UtcClockTimeTextField(
                     value = rec.takeoffUtc.orEmpty(),
                     onValueChange = { v -> updateRec { it.copy(takeoffUtc = v) } },
                     label = "Decolagem",
+                    isError = ReviewField.TAKEOFF_UTC in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -978,12 +1007,14 @@ private fun NewFlightCandidateCard(
                     value = rec.landingUtc.orEmpty(),
                     onValueChange = { v -> updateRec { it.copy(landingUtc = v) } },
                     label = "Pouso",
+                    isError = ReviewField.LANDING_UTC in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 UtcClockTimeTextField(
                     value = rec.engineCutoffUtc.orEmpty(),
                     onValueChange = { v -> updateRec { it.copy(engineCutoffUtc = v) } },
                     label = "Corte",
+                    isError = ReviewField.ENGINE_CUTOFF_UTC in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1031,12 +1062,14 @@ private fun NewFlightCandidateCard(
                     duration = rec.dayDuration,
                     onDurationChange = { d -> updateRec { it.copy(dayDuration = d) } },
                     label = "Diurno",
+                    isError = ReviewField.DAY_DURATION in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 DualDurationTextField(
                     duration = rec.nightDuration,
                     onDurationChange = { d -> updateRec { it.copy(nightDuration = d) } },
                     label = "Noturno",
+                    isError = ReviewField.NIGHT_DURATION in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1049,12 +1082,14 @@ private fun NewFlightCandidateCard(
                     duration = rec.totalDuration,
                     onDurationChange = { d -> updateRec { it.copy(totalDuration = d) } },
                     label = "Total",
+                    isError = ReviewField.TOTAL_DURATION in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 DualDurationTextField(
                     duration = rec.navigationDuration,
                     onDurationChange = { d -> updateRec { it.copy(navigationDuration = d) } },
                     label = "Navegação",
+                    isError = ReviewField.NAVIGATION_DURATION in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1067,12 +1102,14 @@ private fun NewFlightCandidateCard(
                     duration = rec.vfrDuration,
                     onDurationChange = { d -> updateRec { it.copy(vfrDuration = d) } },
                     label = "VFR",
+                    isError = ReviewField.VFR_DURATION in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 DualDurationTextField(
                     duration = rec.ifrRealDuration,
                     onDurationChange = { d -> updateRec { it.copy(ifrRealDuration = d) } },
                     label = "IFR Real",
+                    isError = ReviewField.IFR_REAL_DURATION in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1085,6 +1122,7 @@ private fun NewFlightCandidateCard(
                     duration = rec.ifrHoodDuration,
                     onDurationChange = { d -> updateRec { it.copy(ifrHoodDuration = d) } },
                     label = "Sob-Capota",
+                    isError = ReviewField.IFR_HOOD_DURATION in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 FlightTextField(
@@ -1111,6 +1149,7 @@ private fun NewFlightCandidateCard(
                     value = rec.fuelTotal.orEmpty(),
                     onValueChange = { v -> updateRec { it.copy(fuelTotal = v) } },
                     label = "Combustível",
+                    isError = ReviewField.FUEL_TOTAL in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 FlightTextField(
@@ -1120,6 +1159,7 @@ private fun NewFlightCandidateCard(
                         updateRec { it.copy(pob = v.toIntOrNull()) }
                     },
                     label = "POB",
+                    isError = ReviewField.POB in conflictFields,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f)
                 )
@@ -1136,6 +1176,7 @@ private fun NewFlightCandidateCard(
                         updateRec { it.copy(landings = v.toIntOrNull() ?: 1) }
                     },
                     label = "Pousos",
+                    isError = ReviewField.LANDINGS in conflictFields,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f)
                 )
@@ -1146,6 +1187,7 @@ private fun NewFlightCandidateCard(
                         updateRec { it.copy(cycles = v.toIntOrNull()) }
                     },
                     label = "Ciclos",
+                    isError = ReviewField.CYCLES in conflictFields,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f)
                 )
@@ -1159,12 +1201,14 @@ private fun NewFlightCandidateCard(
                     value = rec.logbookNumber.orEmpty(),
                     onValueChange = { v -> updateRec { it.copy(logbookNumber = v) } },
                     label = "Diário Nº",
+                    isError = ReviewField.LOGBOOK_NUMBER in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
                 FlightTextField(
                     value = rec.logbookPageNumber.orEmpty(),
                     onValueChange = { v -> updateRec { it.copy(logbookPageNumber = v) } },
                     label = "Página",
+                    isError = ReviewField.LOGBOOK_PAGE in conflictFields,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -1181,6 +1225,7 @@ private fun NewFlightCandidateCard(
                         updateRec { it.copy(logbookLineNumber = digits.toIntOrNull()) }
                     },
                     label = "Linha",
+                    isError = ReviewField.LOGBOOK_LINE in conflictFields,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     modifier = Modifier.weight(1f)
                 )
@@ -1191,6 +1236,7 @@ private fun NewFlightCandidateCard(
                         updateRec { it.copy(maintenanceRemainingHours = v.replace(",", ".").toDoubleOrNull()) }
                     },
                     label = "Manut. Disp. (H)",
+                    isError = ReviewField.MAINTENANCE_REMAINING in conflictFields,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     modifier = Modifier.weight(1f)
                 )

@@ -198,4 +198,107 @@ class LogbookValidationEngineTest {
         )
         assertTrue(warnings.any { it.field == "TOTAL" && it.isCritical })
     }
+
+    @Test
+    fun geminiAlertInfersOnlyPrimaryConflictingFieldAndRespectsExplicitKeys() {
+        val screenshotAlert =
+            "Horário de corte grafado como 26:33 (horário inválido; provável erro de preenchimento/caligrafia para 16:33 considerando pouso às 16:31 e total de 1.0)"
+        assertEquals(
+            setOf(ReviewField.ENGINE_CUTOFF_UTC),
+            LogbookValidationEngine.inferAffectedFieldsFromGeminiAlert(screenshotAlert)
+        )
+
+        assertEquals(
+            setOf(ReviewField.TAKEOFF_UTC, ReviewField.TOTAL_DURATION),
+            LogbookValidationEngine.inferAffectedFieldsFromGeminiAlert(
+                note = screenshotAlert,
+                explicitKeys = listOf("decolagemUtc", "total")
+            )
+        )
+
+        val civFlight = FlightRecord(
+            id = 20L,
+            source = FlightSource.CIV_IMPORT,
+            isCivRegistered = true,
+            date = "2026-11-19",
+            aircraftRegistration = "PR-AIM",
+            aircraftRegistrationNormalized = "PRAIM",
+            aircraftModel = "SR22",
+            originIcao = "SI9J",
+            destinationIcao = "SITA",
+            dayDuration = DurationValue(59, null, DurationOriginFormat.HHMM),
+            vfrDuration = DurationValue(59, null, DurationOriginFormat.HHMM),
+            totalDuration = DurationValue(59, null, DurationOriginFormat.HHMM),
+            navigationDuration = DurationValue(51, null, DurationOriginFormat.HHMM),
+            roleName = "Piloto em Comando"
+        )
+        val civPatch = LogbookEnrichmentPatch(
+            engineStartUtc = "15:34",
+            takeoffUtc = "15:40",
+            landingUtc = "16:31",
+            engineCutoffUtc = "16:33"
+        )
+        val civWarnings = LogbookValidationEngine.validateAgainstCiv(
+            civFlight = civFlight,
+            patch = civPatch,
+            writtenTotals = ExtractedWrittenTotals(
+                geminiAlertNote = screenshotAlert,
+                geminiAlertFields = LogbookValidationEngine.inferAffectedFieldsFromGeminiAlert(
+                    note = screenshotAlert,
+                    explicitKeys = listOf("corteUtc")
+                )
+            )
+        )
+        assertEquals(1, civWarnings.size)
+        assertEquals(setOf(ReviewField.ENGINE_CUTOFF_UTC), civWarnings.single().affectedFields)
+
+        // Also check clock mismatch + DECEA warnings populate affectedFields
+        val mismatchPatch = civPatch.copy(takeoffUtc = "15:39", engineCutoffUtc = "16:34")
+        val mismatchWarnings = LogbookValidationEngine.validateAgainstCiv(civFlight, mismatchPatch, null)
+        assertTrue(mismatchWarnings.any {
+            it.field == "Acion. → Corte" &&
+                it.affectedFields == setOf(ReviewField.ENGINE_START_UTC, ReviewField.ENGINE_CUTOFF_UTC)
+        })
+        assertTrue(mismatchWarnings.any {
+            it.field == "Decol. → Pouso" &&
+                it.affectedFields == setOf(ReviewField.TAKEOFF_UTC, ReviewField.LANDING_UTC)
+        })
+
+        val newFlightWarnings = LogbookValidationEngine.validateNewFlight(
+            record = FlightRecord(
+                source = FlightSource.LOGBOOK_PHOTO,
+                isCivRegistered = false,
+                date = "2026-11-30",
+                aircraftRegistration = "PR-AIM",
+                aircraftRegistrationNormalized = "PRAIM",
+                aircraftModel = "SR22",
+                originIcao = "SITA",
+                destinationIcao = "SI9J",
+                engineStartUtc = "16:47",
+                takeoffUtc = "16:57",
+                landingUtc = "17:23",
+                engineCutoffUtc = "17:25",
+                dayDuration = DurationValue(38, 0.6, DurationOriginFormat.DECIMAL),
+                vfrDuration = DurationValue(38, 0.6, DurationOriginFormat.DECIMAL),
+                totalDuration = DurationValue(38, 0.8, DurationOriginFormat.DECIMAL),
+                roleName = "Piloto em Comando"
+            ),
+            calculationBase = CalculationBase.ENGINE_START_TO_CUTOFF,
+            deceaOriginSunriseUtc = "08:30",
+            deceaDestSunsetUtc = "17:07",
+            geminiAlertNote = "Dígito do corte ambíguo"
+        )
+        assertTrue(newFlightWarnings.any {
+            it.field == "Leitura OCR" && it.affectedFields == setOf(ReviewField.ENGINE_CUTOFF_UTC)
+        })
+        assertTrue(newFlightWarnings.any {
+            it.field == "TOTAL" && it.affectedFields == setOf(ReviewField.TOTAL_DURATION)
+        })
+        assertTrue(newFlightWarnings.any {
+            it.field == "Diurno (DECEA)" && it.affectedFields == setOf(ReviewField.DAY_DURATION)
+        })
+        assertTrue(newFlightWarnings.any {
+            it.field == "Noturno (DECEA)" && it.affectedFields == setOf(ReviewField.NIGHT_DURATION)
+        })
+    }
 }
