@@ -69,7 +69,6 @@ import com.flightlogger.app.ui.components.RuleTransitionsEditor
 import com.flightlogger.app.ui.components.StatusPill
 import com.flightlogger.app.ui.components.ToggleableDurationChip
 import com.flightlogger.app.ui.components.UtcClockTimeTextField
-import com.flightlogger.app.ui.log.formatIsoDateBr
 import com.flightlogger.app.ui.theme.LocalFlightColors
 import kotlinx.coroutines.delay
 import java.util.Locale
@@ -202,7 +201,7 @@ fun FlightDetailScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = formatIsoDateBr(flight.date),
+                                text = FlightTimeCalculator.formatIsoDateBr(flight.date),
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold,
                                 modifier = Modifier.weight(1f)
@@ -323,7 +322,7 @@ fun FlightDetailScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(6.dp))
-                            InfoLine("1. Data", formatIsoDateBr(flight.date))
+                            InfoLine("1. Data", FlightTimeCalculator.formatIsoDateBr(flight.date))
                             InfoLine("2. Matrícula", flight.aircraftRegistrationNormalized)
                             InfoLine("3. Função", flight.roleName)
                             InfoLine("4. Origem → Destino", "${flight.originIcao} → ${flight.destinationIcao}")

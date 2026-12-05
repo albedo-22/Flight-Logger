@@ -16,10 +16,13 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 
 class FlightLoggerApplication : Application() {
 
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val baseHttpClient = OkHttpClient()
 
     lateinit var databaseHelper: FlightDatabaseHelper
         private set
@@ -43,10 +46,29 @@ class FlightLoggerApplication : Application() {
         databaseHelper = FlightDatabaseHelper(this)
         secretStore = AndroidKeystoreSecretStore(this)
         repository = FlightRepository(databaseHelper, secretStore)
-        deceaApiClient = DeceaApiClient(repository)
-        geminiVisionClient = GeminiVisionClient(this)
+        deceaApiClient = DeceaApiClient(
+            repository = repository,
+            httpClient = baseHttpClient.newBuilder()
+                .connectTimeout(12, TimeUnit.SECONDS)
+                .readTimeout(15, TimeUnit.SECONDS)
+                .build()
+        )
+        geminiVisionClient = GeminiVisionClient(
+            context = this,
+            httpClient = baseHttpClient.newBuilder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(90, TimeUnit.SECONDS)
+                .writeTimeout(60, TimeUnit.SECONDS)
+                .build()
+        )
         logbookPageProcessor = LogbookPageProcessor(deceaApiClient)
-        googleDriveBackupManager = GoogleDriveBackupManager(this)
+        googleDriveBackupManager = GoogleDriveBackupManager(
+            context = this,
+            httpClient = baseHttpClient.newBuilder()
+                .connectTimeout(15, TimeUnit.SECONDS)
+                .readTimeout(30, TimeUnit.SECONDS)
+                .build()
+        )
         localAutoBackupManager = LocalAutoBackupManager(this)
 
         appScope.launch {

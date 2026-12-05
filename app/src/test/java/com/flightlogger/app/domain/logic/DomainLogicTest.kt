@@ -11,7 +11,6 @@ import com.flightlogger.app.domain.model.IfrFilterType
 import com.flightlogger.app.domain.model.PeriodFilterType
 import com.flightlogger.app.domain.model.RuleTransition
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -43,13 +42,11 @@ class DomainLogicTest {
     fun durationFormattingPreservesOriginalAndTogglesCleanly() {
         // Imported from CIV (HH:MM -> decimal -> HH:MM)
         val civDur = DurationValue(minutes = 67, originalDecimal = null, originFormat = DurationOriginFormat.HHMM)
-        assertFalse(civDur.defaultShowsDecimal())
         assertEquals("01:07", FlightTimeCalculator.formatDurationDisplay(civDur, showDecimal = false))
         assertEquals("1.1", FlightTimeCalculator.formatDurationDisplay(civDur, showDecimal = true))
 
         // Photo filled in decimal (1.4h -> defaults to HH:MM, toggles to 1.4h)
         val photoDur = FlightTimeCalculator.parseDurationText("1.4")!!
-        assertFalse(photoDur.defaultShowsDecimal())
         assertEquals("1.4", FlightTimeCalculator.formatDurationDisplay(photoDur, showDecimal = true))
         assertEquals("01:24", FlightTimeCalculator.formatDurationDisplay(photoDur, showDecimal = false))
     }
@@ -64,7 +61,6 @@ class DomainLogicTest {
         assertEquals(59, dual.minutes)
         assertEquals(1.0, dual.originalDecimal ?: -1.0, 0.001)
         assertEquals(DurationOriginFormat.DECIMAL, dual.originFormat)
-        assertFalse(dual.defaultShowsDecimal())
         assertEquals("00:59", FlightTimeCalculator.formatDurationDisplay(dual, showDecimal = false))
         assertEquals("1.0", FlightTimeCalculator.formatDurationDisplay(dual, showDecimal = true))
 
@@ -300,8 +296,12 @@ class DomainLogicTest {
 
         val photoNewFlight = photoSameFlight.copy(originIcao = "SI9J", destinationIcao = "SITA")
 
-        assertTrue(DuplicateDetector.isPhotoFlightDuplicate(photoSameFlight, listOf(civExisting)))
-        assertFalse(DuplicateDetector.isPhotoFlightDuplicate(photoNewFlight, listOf(civExisting)))
+        val matches = DuplicateDetector.matchPhotoFlights(
+            candidates = listOf(photoSameFlight, photoNewFlight),
+            existingFlights = listOf(civExisting)
+        )
+        assertEquals(PhotoMatchAction.ENRICH_CIV, matches[0].action)
+        assertEquals(PhotoMatchAction.INSERT_NEW, matches[1].action)
     }
 
     @Test

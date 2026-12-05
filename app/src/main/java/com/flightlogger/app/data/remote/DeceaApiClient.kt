@@ -96,27 +96,6 @@ class DeceaApiClient(
         entry
     }
 
-    suspend fun computeDistanceNm(
-        originIcao: String,
-        destinationIcao: String,
-        dateIso: String,
-        apiKey: String,
-        apiPass: String
-    ): Double? {
-        val orig = originIcao.trim().uppercase(Locale.US)
-        val dest = destinationIcao.trim().uppercase(Locale.US)
-        if (orig.isEmpty() || dest.isEmpty()) return null
-        if (orig == dest) return 0.0
-
-        val origData = fetchAerodromeData(orig, dateIso, apiKey, apiPass) ?: return null
-        val destData = fetchAerodromeData(dest, dateIso, apiKey, apiPass) ?: return null
-        val lat1 = origData.lat ?: return null
-        val lon1 = origData.lng ?: return null
-        val lat2 = destData.lat ?: return null
-        val lon2 = destData.lng ?: return null
-        return FlightTimeCalculator.calculateHaversineNm(lat1, lon1, lat2, lon2)
-    }
-
     private fun httpGet(url: String): String? {
         val req = Request.Builder()
             .url(url)

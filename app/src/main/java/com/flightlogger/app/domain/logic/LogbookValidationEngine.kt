@@ -63,6 +63,36 @@ object LogbookValidationEngine {
     /** 0.1 h = 6 min -> half-step rounding tolerance is +/- 3 min. */
     const val DECIMAL_TOLERANCE_MINUTES = 3
 
+    private val DIACRITICS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+    private val NON_ALPHANUM_LOWER_REGEX = Regex("[^a-z0-9]")
+    private val CONTEXT_SPLIT_REGEX =
+        Regex("\\b(considerando|levando em conta|baseado|comparado|em relacao|tendo em vista)\\b")
+    private val IFR_HOOD_REGEX = Regex("\\b(sob[\\s-]?capota|capota|ifrsobcapota)\\b")
+    private val IFR_REAL_REGEX = Regex("\\b(ifr\\s*real|ifrreal)\\b")
+    private val IFR_GENERIC_REGEX = Regex("\\bifr\\b")
+    private val KEYWORD_FIELD_RULES: List<Pair<Regex, ReviewField>> = listOf(
+        Regex("\\b(corte|corteutc)\\b") to ReviewField.ENGINE_CUTOFF_UTC,
+        Regex("\\b(acionamento|acion\\.?|partida|partidautc)\\b") to ReviewField.ENGINE_START_UTC,
+        Regex("\\b(decolagem|decol\\.?|decolagemutc)\\b") to ReviewField.TAKEOFF_UTC,
+        Regex("\\b(pouso|pousoutc)\\b") to ReviewField.LANDING_UTC,
+        Regex("\\bpousos\\b") to ReviewField.LANDINGS,
+        Regex("\\bciclos?\\b") to ReviewField.CYCLES,
+        Regex("\\bdiurno\\b") to ReviewField.DAY_DURATION,
+        Regex("\\bnoturno\\b") to ReviewField.NIGHT_DURATION,
+        Regex("\\btotal\\b") to ReviewField.TOTAL_DURATION,
+        Regex("\\bnavegacao\\b") to ReviewField.NAVIGATION_DURATION,
+        Regex("\\bvfr\\b") to ReviewField.VFR_DURATION,
+        Regex("\\bcombustivel\\b") to ReviewField.FUEL_TOTAL,
+        Regex("\\bpob\\b") to ReviewField.POB,
+        Regex("\\bcarga\\b") to ReviewField.CARGO,
+        Regex("\\bnatureza\\b") to ReviewField.NATUREZA,
+        Regex("\\borigem\\b") to ReviewField.ORIGIN_ICAO,
+        Regex("\\bdestino\\b") to ReviewField.DESTINATION_ICAO,
+        Regex("\\bdata\\b") to ReviewField.DATE,
+        Regex("\\b(matricula|marcas)\\b") to ReviewField.AIRCRAFT_REGISTRATION,
+        Regex("\\bmodelo\\b") to ReviewField.AIRCRAFT_MODEL
+    )
+
     private fun toleranceFor(dur: DurationValue): Int =
         if (dur.originFormat == DurationOriginFormat.DECIMAL) DECIMAL_TOLERANCE_MINUTES else 0
 
@@ -89,12 +119,12 @@ object LogbookValidationEngine {
 
     private fun stripAccents(input: String): String {
         val decomposed = Normalizer.normalize(input, Normalizer.Form.NFD)
-        return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+        return decomposed.replace(DIACRITICS_REGEX, "")
     }
 
     private fun mapExplicitAlertKey(rawKey: String): ReviewField? {
         val normalized = stripAccents(rawKey.trim().lowercase(Locale.US))
-            .replace(Regex("[^a-z0-9]"), "")
+            .replace(NON_ALPHANUM_LOWER_REGEX, "")
         return when (normalized) {
             "data", "date" -> ReviewField.DATE
             "marcas", "matricula" -> ReviewField.AIRCRAFT_REGISTRATION
@@ -130,33 +160,16 @@ object LogbookValidationEngine {
 
     private fun matchKeywordFields(normalizedText: String): Set<ReviewField> {
         val matched = mutableSetOf<ReviewField>()
-        if (Regex("\\b(corte|corteutc)\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.ENGINE_CUTOFF_UTC)
-        if (Regex("\\b(acionamento|acion\\.?|partida|partidautc)\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.ENGINE_START_UTC)
-        if (Regex("\\b(decolagem|decol\\.?|decolagemutc)\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.TAKEOFF_UTC)
-        if (Regex("\\b(pouso|pousoutc)\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.LANDING_UTC)
-        if (Regex("\\bpousos\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.LANDINGS)
-        if (Regex("\\bciclos?\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.CYCLES)
-        if (Regex("\\bdiurno\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.DAY_DURATION)
-        if (Regex("\\bnoturno\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.NIGHT_DURATION)
-        if (Regex("\\btotal\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.TOTAL_DURATION)
-        if (Regex("\\bnavegacao\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.NAVIGATION_DURATION)
-        if (Regex("\\bvfr\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.VFR_DURATION)
-        val hasHood = Regex("\\b(sob[\\s-]?capota|capota|ifrsobcapota)\\b").containsMatchIn(normalizedText)
+        for ((regex, field) in KEYWORD_FIELD_RULES) {
+            if (regex.containsMatchIn(normalizedText)) matched.add(field)
+        }
+        val hasHood = IFR_HOOD_REGEX.containsMatchIn(normalizedText)
         if (hasHood) matched.add(ReviewField.IFR_HOOD_DURATION)
-        if (Regex("\\b(ifr\\s*real|ifrreal)\\b").containsMatchIn(normalizedText) ||
-            (!hasHood && Regex("\\bifr\\b").containsMatchIn(normalizedText))
+        if (IFR_REAL_REGEX.containsMatchIn(normalizedText) ||
+            (!hasHood && IFR_GENERIC_REGEX.containsMatchIn(normalizedText))
         ) {
             matched.add(ReviewField.IFR_REAL_DURATION)
         }
-        if (Regex("\\bcombustivel\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.FUEL_TOTAL)
-        if (Regex("\\bpob\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.POB)
-        if (Regex("\\bcarga\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.CARGO)
-        if (Regex("\\bnatureza\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.NATUREZA)
-        if (Regex("\\borigem\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.ORIGIN_ICAO)
-        if (Regex("\\bdestino\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.DESTINATION_ICAO)
-        if (Regex("\\bdata\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.DATE)
-        if (Regex("\\b(matricula|marcas)\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.AIRCRAFT_REGISTRATION)
-        if (Regex("\\bmodelo\\b").containsMatchIn(normalizedText)) matched.add(ReviewField.AIRCRAFT_MODEL)
         return matched
     }
 
@@ -171,8 +184,7 @@ object LogbookValidationEngine {
 
         val cleanNote = note?.trim()?.takeIf { it.isNotEmpty() } ?: return emptySet()
         val normalizedFull = stripAccents(cleanNote.lowercase(Locale.US))
-        val contextSplitRegex = Regex("\\b(considerando|levando em conta|baseado|comparado|em relacao|tendo em vista)\\b")
-        val splitMatch = contextSplitRegex.find(normalizedFull)
+        val splitMatch = CONTEXT_SPLIT_REGEX.find(normalizedFull)
         val primaryClause = if (splitMatch != null) {
             normalizedFull.substring(0, splitMatch.range.first)
         } else {

@@ -1,5 +1,7 @@
 package com.flightlogger.app.domain.logic
 
+import java.util.Locale
+
 object RoleMapper {
     private val codeToCivName: Map<String, String> = mapOf(
         "P1" to "Piloto em Comando",
@@ -17,14 +19,12 @@ object RoleMapper {
         "D" to "Outro"
     )
 
-    val allCivRoleNames: List<String> = codeToCivName.values.toList()
-
     val codeOptions: List<Pair<String, String>> = codeToCivName.entries.map { it.key to it.value }
 
     fun toCivRoleName(codeOrName: String?): String {
         val raw = codeOrName?.trim().orEmpty()
         if (raw.isEmpty()) return "Piloto em Comando"
-        val upper = raw.uppercase()
+        val upper = raw.uppercase(Locale.US)
         codeToCivName[upper]?.let { return it }
 
         // Handle slight variations or accents if Gemini returns text or code+text
@@ -34,13 +34,5 @@ object RoleMapper {
 
         codeToCivName.values.firstOrNull { it.equals(raw, ignoreCase = true) }?.let { return it }
         return raw
-    }
-
-    fun toLogbookCode(roleName: String?): String {
-        val raw = roleName?.trim().orEmpty()
-        if (raw.isEmpty()) return "P1"
-        val upper = raw.uppercase()
-        if (codeToCivName.containsKey(upper)) return upper
-        return codeToCivName.entries.firstOrNull { it.value.equals(raw, ignoreCase = true) }?.key ?: raw
     }
 }

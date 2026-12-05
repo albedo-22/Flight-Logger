@@ -30,12 +30,14 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.flightlogger.app.domain.logic.FlightTimeCalculator
 import com.flightlogger.app.domain.model.FlightRecord
 import com.flightlogger.app.ui.LogCivFilter
 import com.flightlogger.app.ui.components.CivStatusBadge
@@ -54,27 +56,37 @@ fun FlightLogScreen(
     onSelectFlight: (Long) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val pendingCount = flights.count { it.isUserFlight() && !it.isCivRegistered }
-    val missingLogbookCount = flights.count { it.isCivRegistered && it.hasMissingLogbookData() }
-    val otherCanacCount = flights.count { it.isOtherCanacFlight }
-    val filtered = flights.filter { f ->
-        val statusOk = when (civFilter) {
-            LogCivFilter.ALL -> true
-            LogCivFilter.PENDING_CIV -> f.isUserFlight() && !f.isCivRegistered
-            LogCivFilter.REGISTERED_CIV -> f.isCivRegistered
-            LogCivFilter.MISSING_LOGBOOK -> f.isCivRegistered && f.hasMissingLogbookData()
-            LogCivFilter.OTHER_CANAC -> f.isOtherCanacFlight
+    val (pendingCount, missingLogbookCount, otherCanacCount) = remember(flights) {
+        var pending = 0
+        var missing = 0
+        var other = 0
+        for (f in flights) {
+            if (f.isUserFlight() && !f.isCivRegistered) pending++
+            if (f.isCivRegistered && f.hasMissingLogbookData()) missing++
+            if (f.isOtherCanacFlight) other++
         }
-        if (!statusOk) return@filter false
+        Triple(pending, missing, other)
+    }
+    val filtered = remember(flights, searchQuery, civFilter) {
         val q = searchQuery.trim().lowercase(Locale.getDefault())
-        if (q.isEmpty()) return@filter true
-        f.originIcao.lowercase().contains(q) ||
-            f.destinationIcao.lowercase().contains(q) ||
-            f.aircraftRegistration.lowercase().contains(q) ||
-            f.aircraftModel.lowercase().contains(q) ||
-            f.roleName.lowercase().contains(q) ||
-            f.date.contains(q) ||
-            f.observations.orEmpty().lowercase().contains(q)
+        flights.filter { f ->
+            val statusOk = when (civFilter) {
+                LogCivFilter.ALL -> true
+                LogCivFilter.PENDING_CIV -> f.isUserFlight() && !f.isCivRegistered
+                LogCivFilter.REGISTERED_CIV -> f.isCivRegistered
+                LogCivFilter.MISSING_LOGBOOK -> f.isCivRegistered && f.hasMissingLogbookData()
+                LogCivFilter.OTHER_CANAC -> f.isOtherCanacFlight
+            }
+            if (!statusOk) return@filter false
+            if (q.isEmpty()) return@filter true
+            f.originIcao.lowercase().contains(q) ||
+                f.destinationIcao.lowercase().contains(q) ||
+                f.aircraftRegistration.lowercase().contains(q) ||
+                f.aircraftModel.lowercase().contains(q) ||
+                f.roleName.lowercase().contains(q) ||
+                f.date.contains(q) ||
+                f.observations.orEmpty().lowercase().contains(q)
+        }
     }
 
     Column(modifier = modifier.fillMaxSize()) {
@@ -213,7 +225,7 @@ private fun FlightLogCard(
             ) {
                 Text(
                     text = listOfNotNull(
-                        formatIsoDateBr(flight.date),
+                        FlightTimeCalculator.formatIsoDateBr(flight.date),
                         flight.aircraftRegistration.takeIf { it.isNotBlank() },
                         flight.aircraftModel.takeIf { it.isNotBlank() },
                         if (flight.logbookPageNumber != null || flight.logbookLineNumber != null) {
@@ -337,9 +349,4 @@ private fun FlightLogCard(
             }
         }
     }
-}
-
-fun formatIsoDateBr(isoDate: String): String {
-    val parts = isoDate.split("-")
-    return if (parts.size == 3) "${parts[2]}/${parts[1]}/${parts[0]}" else isoDate
 }

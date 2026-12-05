@@ -33,6 +33,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuAnchorType
 import androidx.compose.material3.ExposedDropdownMenuBox
 import androidx.compose.material3.ExposedDropdownMenuDefaults
 import androidx.compose.material3.FilterChip
@@ -40,7 +41,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MenuAnchorType
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -58,6 +58,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.flightlogger.app.domain.logic.AircraftHealthEvaluator
+import com.flightlogger.app.domain.logic.FlightTimeCalculator
 import com.flightlogger.app.domain.model.AircraftHealthStatus
 import com.flightlogger.app.domain.model.AlertSeverity
 import com.flightlogger.app.domain.model.DashboardFilter
@@ -67,7 +68,6 @@ import com.flightlogger.app.domain.model.PeriodFilterType
 import com.flightlogger.app.ui.components.FlightTextField
 import com.flightlogger.app.ui.components.StatusPill
 import com.flightlogger.app.ui.components.formatMinutesDisplay
-import com.flightlogger.app.ui.log.formatIsoDateBr
 import com.flightlogger.app.ui.theme.LocalFlightColors
 import java.time.LocalDate
 import java.util.Locale
@@ -269,8 +269,9 @@ fun DashboardScreen(
 
         // Aircraft Health: Check VOR & Maintenance Status
         item {
-            val activeStatuses = aircraftStatuses.filter { !it.isMuted }
-            val mutedStatuses = aircraftStatuses.filter { it.isMuted }
+            val (activeStatuses, mutedStatuses) = remember(aircraftStatuses) {
+                aircraftStatuses.partition { !it.isMuted }
+            }
 
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -494,7 +495,7 @@ fun DashboardScreen(
                                 singleLine = true,
                                 trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = regDropdownExpanded) },
                                 modifier = Modifier
-                                    .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+                                    .menuAnchor(ExposedDropdownMenuAnchorType.PrimaryNotEditable)
                                     .fillMaxWidth()
                             )
                             ExposedDropdownMenu(
@@ -723,7 +724,7 @@ private fun AircraftStatusRow(
                 }
                 Column(modifier = Modifier.padding(start = 22.dp)) {
                     Text(
-                        text = "Realizado: ${formatIsoDateBr(vor.checkDate)} · Vence: ${formatIsoDateBr(vor.expirationDate)}",
+                        text = "Realizado: ${FlightTimeCalculator.formatIsoDateBr(vor.checkDate)} · Vence: ${FlightTimeCalculator.formatIsoDateBr(vor.expirationDate)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -843,9 +844,11 @@ private fun ManualVorCheckDialog(
     var dateIso by remember { mutableStateOf(LocalDate.now().toString()) }
     var approved by remember { mutableStateOf(true) }
     var details by remember { mutableStateOf("") }
-    val expPreview = runCatching {
-        formatIsoDateBr(AircraftHealthEvaluator.computeVorExpirationDate(dateIso))
-    }.getOrDefault("-")
+    val expPreview = remember(dateIso) {
+        runCatching {
+            FlightTimeCalculator.formatIsoDateBr(AircraftHealthEvaluator.computeVorExpirationDate(dateIso))
+        }.getOrDefault("-")
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,

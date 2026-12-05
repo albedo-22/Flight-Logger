@@ -8,18 +8,21 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 
 object CameraPhotoStore {
+
+    private val FILE_TIMESTAMP_FORMATTER: DateTimeFormatter =
+        DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss", Locale.US)
 
     /**
      * Creates a destination Uri in the standard Android DCIM/Camera directory
      * so captured logbook photos are permanently stored in the user's Camera gallery.
      */
     fun createDcimCameraPhotoUri(context: Context): Uri {
-        val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val timestamp = LocalDateTime.now().format(FILE_TIMESTAMP_FORMATTER)
         val fileName = "FLIGHT_LOG_$timestamp.jpg"
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

@@ -5,9 +5,8 @@ import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.flightlogger.app.FlightLoggerApplication
 import com.flightlogger.app.data.remote.DriveAuthState
+import com.flightlogger.app.domain.logic.FlightTimeCalculator
 import com.flightlogger.app.domain.model.BackupFrequency
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
 
 class PeriodicBackupWorker(
     appContext: Context,
@@ -26,7 +25,7 @@ class PeriodicBackupWorker(
         }
 
         val currentHash = BackupIntegrity.computeContentHash(flights, settings)
-        val nowFormatted = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
+        val nowFormatted = FlightTimeCalculator.formatNowBrDateTime()
         val needLocal = settings.autoBackupLocalEnabled && currentHash != settings.lastLocalBackupHash
         val needDrive = settings.autoBackupDriveEnabled && currentHash != settings.lastDriveBackupHash
 

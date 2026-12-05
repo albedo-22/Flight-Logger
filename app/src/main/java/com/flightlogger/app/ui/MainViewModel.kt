@@ -50,8 +50,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.time.LocalDate
-import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 enum class LogCivFilter {
     ALL,
@@ -314,27 +313,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val prevRec = prev.record
             val newRec = updated.record
             val newDate = newRec.date.trim()
-            val newOrigin = newRec.originIcao.trim().uppercase()
-            val newDest = newRec.destinationIcao.trim().uppercase()
+            val newOrigin = newRec.originIcao.trim().uppercase(Locale.US)
+            val newDest = newRec.destinationIcao.trim().uppercase(Locale.US)
 
             val localTriggerChanged =
                 prevRec.engineStartUtc != newRec.engineStartUtc ||
                     prevRec.takeoffUtc != newRec.takeoffUtc ||
                     prevRec.landingUtc != newRec.landingUtc ||
                     prevRec.engineCutoffUtc != newRec.engineCutoffUtc ||
-                    prevRec.originIcao.trim().uppercase() != newOrigin ||
-                    prevRec.destinationIcao.trim().uppercase() != newDest ||
+                    prevRec.originIcao.trim().uppercase(Locale.US) != newOrigin ||
+                    prevRec.destinationIcao.trim().uppercase(Locale.US) != newDest ||
                     prevRec.initialRule != newRec.initialRule ||
                     prevRec.ruleTransitions != newRec.ruleTransitions
 
             val deceaTriggerChanged =
                 prevRec.date.trim() != newDate ||
-                    prevRec.originIcao.trim().uppercase() != newOrigin ||
-                    prevRec.destinationIcao.trim().uppercase() != newDest ||
+                    prevRec.originIcao.trim().uppercase(Locale.US) != newOrigin ||
+                    prevRec.destinationIcao.trim().uppercase(Locale.US) != newDest ||
                     (prevRec.isOtherCanacFlight && !newRec.isOtherCanacFlight)
 
             val hasWrittenRulesFromPhoto = !current.isManualEntry &&
-                (hasPositiveDuration(updated.writtenTotals?.vfr) || hasPositiveDuration(updated.writtenTotals?.ifrReal))
+                (updated.writtenTotals?.vfr?.isPositive == true || updated.writtenTotals?.ifrReal?.isPositive == true)
 
             if (localTriggerChanged) {
                 val recalculatedRec = applyLocalRecalculation(
@@ -382,13 +381,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val latestCand = latestState.candidates.getOrNull(index) ?: return@launch
                 val latestRec = latestCand.record
                 if (latestRec.date.trim() != fetchDate ||
-                    latestRec.originIcao.trim().uppercase() != fetchOrigin ||
-                    latestRec.destinationIcao.trim().uppercase() != fetchDest
+                    latestRec.originIcao.trim().uppercase(Locale.US) != fetchOrigin ||
+                    latestRec.destinationIcao.trim().uppercase(Locale.US) != fetchDest
                 ) {
                     return@launch
                 }
                 val latestHasWrittenRules = !latestState.isManualEntry &&
-                    (hasPositiveDuration(latestCand.writtenTotals?.vfr) || hasPositiveDuration(latestCand.writtenTotals?.ifrReal))
+                    (latestCand.writtenTotals?.vfr?.isPositive == true || latestCand.writtenTotals?.ifrReal?.isPositive == true)
                 val updatedWithDeceaRec = applyLocalRecalculation(
                     record = latestRec,
                     sunriseUtc = decea.sunriseUtc,
@@ -440,9 +439,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return cand.copy(validationWarnings = warnings)
     }
 
-    private fun hasPositiveDuration(d: DurationValue?): Boolean =
-        d != null && ((d.minutes ?: 0) > 0 || (d.originalDecimal ?: 0.0) > 0.0)
-
     private fun applyLocalRecalculation(
         record: FlightRecord,
         sunriseUtc: String?,
@@ -452,8 +448,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         hasWrittenRulesFromPhoto: Boolean
     ): FlightRecord {
         val currentSettings = settings.value
-        val origin = record.originIcao.trim().uppercase()
-        val dest = record.destinationIcao.trim().uppercase()
+        val origin = record.originIcao.trim().uppercase(Locale.US)
+        val dest = record.destinationIcao.trim().uppercase(Locale.US)
         val start = FlightTimeCalculator.normalizeClockHhmm(record.engineStartUtc)
         val takeoff = FlightTimeCalculator.normalizeClockHhmm(record.takeoffUtc)
         val landing = FlightTimeCalculator.normalizeClockHhmm(record.landingUtc)
@@ -500,8 +496,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         var newVfr = record.vfrDuration
         var newIfrReal = record.ifrRealDuration
         if (hasWrittenRulesFromPhoto) {
-            val hasVfr = hasPositiveDuration(writtenVfr)
-            val hasIfr = hasPositiveDuration(writtenIfr)
+            val hasVfr = writtenVfr?.isPositive == true
+            val hasIfr = writtenIfr?.isPositive == true
             when {
                 hasVfr && hasIfr -> {
                     // Mixed flight with both VFR & IFR written on logbook: preserve written values
@@ -563,8 +559,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         dateIso: String
     ): DeceaPairResult {
         val currentSettings = settings.value
-        val origin = originIcao.trim().uppercase()
-        val dest = destinationIcao.trim().uppercase()
+        val origin = originIcao.trim().uppercase(Locale.US)
+        val dest = destinationIcao.trim().uppercase(Locale.US)
         val origDecea = if (origin.length >= 3) {
             deceaApiClient.fetchAerodromeData(origin, dateIso, currentSettings.deceaApiKey, currentSettings.deceaApiPass)
         } else null
@@ -677,7 +673,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         isApprovedForIfr: Boolean,
         details: String?
     ) {
-        val cleanReg = registration.trim().uppercase()
+        val cleanReg = registration.trim().uppercase(Locale.US)
         if (cleanReg.isBlank()) {
             _snackbarMessage.value = "Informe a matrícula da aeronave."
             return
@@ -910,7 +906,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun runLocalBackupNow() {
         viewModelScope.launch {
             _localBackupBusy.value = true
-            val nowFormatted = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
+            val nowFormatted = FlightTimeCalculator.formatNowBrDateTime()
             try {
                 val currentSettings = settings.value
                 val currentHash = BackupIntegrity.computeContentHash(flights.value, currentSettings)
@@ -948,22 +944,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _snackbarMessage.value = e.localizedMessage ?: "Erro ao restaurar backup local."
             } finally {
                 _localBackupBusy.value = false
-            }
-        }
-    }
-
-    fun exportBackupToUri(uri: Uri) {
-        viewModelScope.launch {
-            try {
-                val json = repository.exportBackupJson()
-                withContext(Dispatchers.IO) {
-                    app.contentResolver.openOutputStream(uri)?.use { out ->
-                        out.write(json.toByteArray(Charsets.UTF_8))
-                    } ?: throw IllegalStateException("Não foi possível gravar o arquivo de backup.")
-                }
-                _snackbarMessage.value = "Backup local JSON salvo com sucesso."
-            } catch (e: Exception) {
-                _snackbarMessage.value = e.localizedMessage ?: "Erro ao exportar backup."
             }
         }
     }
@@ -1038,7 +1018,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (!email.isNullOrBlank() && settings.value.googleAccountEmail != email) {
             repository.saveSettings(settings.value.copy(googleAccountEmail = email))
         }
-        val nowFormatted = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
+        val nowFormatted = FlightTimeCalculator.formatNowBrDateTime()
         try {
             when (pendingDriveOperation) {
                 DrivePendingOperation.UPLOAD_BACKUP -> {

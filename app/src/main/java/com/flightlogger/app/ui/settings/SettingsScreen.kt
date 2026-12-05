@@ -64,6 +64,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.flightlogger.app.BuildConfig
 import com.flightlogger.app.data.remote.DriveBackupFile
 import com.flightlogger.app.domain.model.AppSettings
 import com.flightlogger.app.domain.model.BackupFrequency
@@ -71,6 +72,19 @@ import com.flightlogger.app.domain.model.BackupNetworkPolicy
 import com.flightlogger.app.domain.model.CalculationBase
 import com.flightlogger.app.domain.model.ThemeMode
 import com.flightlogger.app.ui.components.FlightTextField
+
+private val THEME_OPTIONS = listOf(
+    Triple(ThemeMode.SYSTEM, "Sistema", Icons.Default.SettingsBrightness),
+    Triple(ThemeMode.LIGHT, "Claro", Icons.Default.LightMode),
+    Triple(ThemeMode.DARK, "Escuro", Icons.Default.DarkMode)
+)
+
+private val BACKUP_FREQUENCY_OPTIONS = listOf(
+    BackupFrequency.DISABLED to "Desativado",
+    BackupFrequency.DAILY to "Diário",
+    BackupFrequency.WEEKLY to "Semanal",
+    BackupFrequency.MONTHLY to "Mensal"
+)
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -122,7 +136,7 @@ fun SettingsScreen(
                 canac = canac.trim(),
                 calculationBase = calcBase,
                 geminiApiKey = geminiKey.trim(),
-                geminiModel = geminiModel.trim().ifEmpty { "gemini-4-hydrogen" },
+                geminiModel = geminiModel.trim().ifEmpty { BuildConfig.DEFAULT_GEMINI_MODEL },
                 backupFrequency = backupFrequency,
                 backupNetworkPolicy = networkPolicy,
                 autoBackupLocalEnabled = autoLocalEnabled,
@@ -188,16 +202,11 @@ fun SettingsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    val themeOptions = listOf(
-                        Triple(ThemeMode.SYSTEM, "Sistema", Icons.Default.SettingsBrightness),
-                        Triple(ThemeMode.LIGHT, "Claro", Icons.Default.LightMode),
-                        Triple(ThemeMode.DARK, "Escuro", Icons.Default.DarkMode)
-                    )
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        themeOptions.forEach { (mode, label, icon) ->
+                        THEME_OPTIONS.forEach { (mode, label, icon) ->
                             ThemeOptionTile(
                                 label = label,
                                 icon = icon,
@@ -330,13 +339,7 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        val options = listOf(
-                            BackupFrequency.DISABLED to "Desativado",
-                            BackupFrequency.DAILY to "Diário",
-                            BackupFrequency.WEEKLY to "Semanal",
-                            BackupFrequency.MONTHLY to "Mensal"
-                        )
-                        options.forEach { (freq, label) ->
+                        BACKUP_FREQUENCY_OPTIONS.forEach { (freq, label) ->
                             FilterChip(
                                 selected = backupFrequency == freq,
                                 onClick = {

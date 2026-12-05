@@ -1,5 +1,7 @@
 package com.flightlogger.app.domain.model
 
+import com.flightlogger.app.BuildConfig
+
 enum class BackupFrequency {
     DISABLED,
     DAILY,
@@ -23,7 +25,7 @@ data class AppSettings(
     val calculationBase: CalculationBase = CalculationBase.ENGINE_START_TO_CUTOFF,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val geminiApiKey: String = "",
-    val geminiModel: String = "gemini-4-hydrogen",
+    val geminiModel: String = BuildConfig.DEFAULT_GEMINI_MODEL,
     val deceaApiKey: String = "",
     val deceaApiPass: String = "",
     val googleAccountEmail: String? = null,

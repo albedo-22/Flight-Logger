@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import com.flightlogger.app.BuildConfig
 import com.flightlogger.app.data.backup.BackupIntegrity
 import com.flightlogger.app.domain.logic.DuplicateDetector
+import com.flightlogger.app.domain.logic.FlightTimeCalculator
 import com.flightlogger.app.domain.model.AppSettings
 import com.flightlogger.app.domain.model.BackupFrequency
 import com.flightlogger.app.domain.model.BackupNetworkPolicy
@@ -27,7 +28,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.time.LocalDateTime
-import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 data class DeceaCachedAerodrome(
     val icao: String,
@@ -172,7 +173,7 @@ class FlightRepository(
             putSetting(db, KEY_CANAC, newSettings.canac.trim())
             putSetting(db, KEY_CALC_BASE, newSettings.calculationBase.name)
             putSetting(db, KEY_THEME_MODE, newSettings.themeMode.name)
-            putSetting(db, KEY_GEMINI_MODEL, newSettings.geminiModel.trim().ifEmpty { "gemini-4-hydrogen" })
+            putSetting(db, KEY_GEMINI_MODEL, newSettings.geminiModel.trim().ifEmpty { BuildConfig.DEFAULT_GEMINI_MODEL })
             putSetting(db, KEY_GOOGLE_EMAIL, newSettings.googleAccountEmail.orEmpty())
             putSetting(db, KEY_BACKUP_FREQ, newSettings.backupFrequency.name)
             putSetting(db, KEY_BACKUP_NETWORK, newSettings.backupNetworkPolicy.name)
@@ -201,7 +202,7 @@ class FlightRepository(
     suspend fun updateThemeMode(themeMode: ThemeMode) = withContext(Dispatchers.IO) {
         val db = dbHelper.writableDatabase
         putSetting(db, KEY_THEME_MODE, themeMode.name)
-        _settings.value = readSettingsInternal()
+        _settings.value = _settings.value.copy(themeMode = themeMode)
     }
 
     suspend fun toggleMuteAircraft(regNormalized: String) = withContext(Dispatchers.IO) {
@@ -211,31 +212,23 @@ class FlightRepository(
         }
         val db = dbHelper.writableDatabase
         putSetting(db, KEY_MUTED_AIRCRAFT, nextSet.sorted().joinToString(","))
-        _settings.value = readSettingsInternal()
+        _settings.value = current.copy(mutedAircraftRegistrations = nextSet)
     }
 
     suspend fun updateLastAircraftAlertDate(dateIso: String) = withContext(Dispatchers.IO) {
         val db = dbHelper.writableDatabase
         putSetting(db, KEY_LAST_AIRCRAFT_ALERT_DATE, dateIso)
-        _settings.value = readSettingsInternal()
+        _settings.value = _settings.value.copy(lastAircraftAlertDateIso = dateIso.takeIf { it.isNotBlank() })
     }
 
     suspend fun upsertVorCheck(record: VorCheckRecord) = withContext(Dispatchers.IO) {
         val regNorm = DuplicateDetector.normalizeRegistration(record.aircraftRegistration)
         val clean = record.copy(
-            aircraftRegistration = record.aircraftRegistration.trim().uppercase(),
+            aircraftRegistration = record.aircraftRegistration.trim().uppercase(Locale.US),
             aircraftRegistrationNormalized = regNorm
         )
         val db = dbHelper.writableDatabase
-        val cv = ContentValues().apply {
-            put("aircraft_reg", clean.aircraftRegistration)
-            put("aircraft_reg_norm", clean.aircraftRegistrationNormalized)
-            put("check_date", clean.checkDate)
-            put("expiration_date", clean.expirationDate)
-            put("is_approved_ifr", if (clean.isApprovedForIfr) 1 else 0)
-            put("details", clean.details?.takeIf { it.isNotBlank() })
-            put("created_at_millis", clean.createdAtMillis)
-        }
+        val cv = toVorContentValues(clean)
         val existingId = db.rawQuery(
             "SELECT id FROM ${FlightDatabaseHelper.TABLE_VOR_CHECKS} WHERE aircraft_reg_norm = ? AND check_date = ? LIMIT 1",
             arrayOf(clean.aircraftRegistrationNormalized, clean.checkDate)
@@ -270,7 +263,15 @@ class FlightRepository(
         } finally {
             db.endTransaction()
         }
-        _settings.value = readSettingsInternal()
+        val current = _settings.value
+        _settings.value = current.copy(
+            lastLocalBackupAt = localAt?.takeIf { it.isNotBlank() } ?: if (localAt != null) null else current.lastLocalBackupAt,
+            lastLocalBackupHash = localHash?.takeIf { it.isNotBlank() } ?: if (localHash != null) null else current.lastLocalBackupHash,
+            lastLocalBackupStatus = localStatus?.takeIf { it.isNotBlank() } ?: if (localStatus != null) null else current.lastLocalBackupStatus,
+            lastDriveBackupAt = driveAt?.takeIf { it.isNotBlank() } ?: if (driveAt != null) null else current.lastDriveBackupAt,
+            lastDriveBackupHash = driveHash?.takeIf { it.isNotBlank() } ?: if (driveHash != null) null else current.lastDriveBackupHash,
+            lastDriveBackupStatus = driveStatus?.takeIf { it.isNotBlank() } ?: if (driveStatus != null) null else current.lastDriveBackupStatus
+        )
     }
 
     private fun putSetting(db: SQLiteDatabase, key: String, value: String) {
@@ -280,32 +281,6 @@ class FlightRepository(
         }
         db.insertWithOnConflict(FlightDatabaseHelper.TABLE_SETTINGS, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
     }
-
-    suspend fun insertNewFlights(records: List<FlightRecord>, requireCanac: Boolean = true): Int =
-        withContext(Dispatchers.IO) {
-            if (requireCanac && _settings.value.canac.isBlank()) {
-                throw IllegalStateException("Configure seu CANAC antes de inserir voos.")
-            }
-            if (records.isEmpty()) return@withContext 0
-
-            val db = dbHelper.writableDatabase
-            var inserted = 0
-            db.beginTransaction()
-            try {
-                for (record in records) {
-                    val normalized = record.copy(
-                        aircraftRegistrationNormalized = DuplicateDetector.normalizeRegistration(record.aircraftRegistration)
-                    )
-                    val id = db.insert(FlightDatabaseHelper.TABLE_FLIGHTS, null, toContentValues(normalized))
-                    if (id > 0) inserted++
-                }
-                db.setTransactionSuccessful()
-            } finally {
-                db.endTransaction()
-            }
-            _flights.value = readAllFlightsInternal()
-            inserted
-        }
 
     data class CivReconciliationApplyResult(
         val deletedCount: Int,
@@ -366,22 +341,6 @@ class FlightRepository(
         )
     }
 
-    suspend fun importCivFlights(parsedRecords: List<FlightRecord>): Pair<Int, Int> =
-        withContext(Dispatchers.IO) {
-            if (_settings.value.canac.isBlank()) {
-                throw IllegalStateException("Configure seu CANAC antes de importar voos da CIV.")
-            }
-            val existing = readAllFlightsInternal()
-            val newOnes = DuplicateDetector.filterNewCivImports(parsedRecords, existing)
-            val inserted = if (newOnes.isNotEmpty()) {
-                insertNewFlights(newOnes, requireCanac = false)
-            } else {
-                0
-            }
-            val skippedDuplicates = parsedRecords.size - newOnes.size
-            inserted to skippedDuplicates
-        }
-
     suspend fun updateFlight(record: FlightRecord) = withContext(Dispatchers.IO) {
         val db = dbHelper.writableDatabase
         val existing = getFlightByIdInternal(db, record.id)
@@ -428,7 +387,7 @@ class FlightRepository(
         val existing = getFlightByIdInternal(db, id)
             ?: throw IllegalArgumentException("Voo não encontrado.")
         if (existing.isCivRegistered) return@withContext
-        val nowStr = LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))
+        val nowStr = FlightTimeCalculator.formatNowBrDateTime()
         val cv = ContentValues().apply {
             put("is_civ_registered", 1)
             put("civ_registered_at", nowStr)
@@ -504,7 +463,7 @@ class FlightRepository(
             val db = dbHelper.readableDatabase
             db.rawQuery(
                 "SELECT icao, date_iso, sunrise_utc, sunset_utc, lat, lng FROM ${FlightDatabaseHelper.TABLE_DECEA_CACHE} WHERE icao = ? AND date_iso = ?",
-                arrayOf(icao.uppercase(), dateIso)
+                arrayOf(icao.uppercase(Locale.US), dateIso)
             ).use { c ->
                 if (!c.moveToFirst()) return@withContext null
                 DeceaCachedAerodrome(
@@ -521,7 +480,7 @@ class FlightRepository(
     suspend fun saveDeceaCache(entry: DeceaCachedAerodrome) = withContext(Dispatchers.IO) {
         val db = dbHelper.writableDatabase
         val cv = ContentValues().apply {
-            put("icao", entry.icao.uppercase())
+            put("icao", entry.icao.uppercase(Locale.US))
             put("date_iso", entry.dateIso)
             put("sunrise_utc", entry.sunriseUtc)
             put("sunset_utc", entry.sunsetUtc)
@@ -569,16 +528,7 @@ class FlightRepository(
             payload.vorChecks?.let { checks ->
                 db.delete(FlightDatabaseHelper.TABLE_VOR_CHECKS, null, null)
                 for (check in checks) {
-                    val cv = ContentValues().apply {
-                        put("aircraft_reg", check.aircraftRegistration)
-                        put("aircraft_reg_norm", DuplicateDetector.normalizeRegistration(check.aircraftRegistration))
-                        put("check_date", check.checkDate)
-                        put("expiration_date", check.expirationDate)
-                        put("is_approved_ifr", if (check.isApprovedForIfr) 1 else 0)
-                        put("details", check.details)
-                        put("created_at_millis", check.createdAtMillis)
-                    }
-                    db.insert(FlightDatabaseHelper.TABLE_VOR_CHECKS, null, cv)
+                    db.insert(FlightDatabaseHelper.TABLE_VOR_CHECKS, null, toVorContentValues(check))
                 }
             }
             putSetting(db, KEY_CANAC, payload.settings.canac)
@@ -628,6 +578,16 @@ class FlightRepository(
         return list
     }
 
+    private fun toVorContentValues(record: VorCheckRecord): ContentValues = ContentValues().apply {
+        put("aircraft_reg", record.aircraftRegistration)
+        put("aircraft_reg_norm", DuplicateDetector.normalizeRegistration(record.aircraftRegistration))
+        put("check_date", record.checkDate)
+        put("expiration_date", record.expirationDate)
+        put("is_approved_ifr", if (record.isApprovedForIfr) 1 else 0)
+        put("details", record.details?.takeIf { it.isNotBlank() })
+        put("created_at_millis", record.createdAtMillis)
+    }
+
     private fun readAllFlightsInternal(): List<FlightRecord> {
         val db = dbHelper.readableDatabase
         val list = mutableListOf<FlightRecord>()
@@ -635,8 +595,11 @@ class FlightRepository(
             "SELECT * FROM ${FlightDatabaseHelper.TABLE_FLIGHTS} ORDER BY flight_date DESC, COALESCE(engine_start_utc, '00:00') DESC, id DESC",
             null
         ).use { c ->
-            while (c.moveToNext()) {
-                list.add(fromCursor(c))
+            if (c.moveToFirst()) {
+                val cols = FlightCursorColumns(c)
+                do {
+                    list.add(fromCursor(c, cols))
+                } while (c.moveToNext())
             }
         }
         return list
@@ -647,7 +610,7 @@ class FlightRepository(
             "SELECT * FROM ${FlightDatabaseHelper.TABLE_FLIGHTS} WHERE id = ?",
             arrayOf(id.toString())
         ).use { c ->
-            return if (c.moveToFirst()) fromCursor(c) else null
+            return if (c.moveToFirst()) fromCursor(c, FlightCursorColumns(c)) else null
         }
     }
 
@@ -712,20 +675,86 @@ class FlightRepository(
         put("${prefix}_origin_format", d.originFormat.name)
     }
 
-    private fun fromCursor(c: Cursor): FlightRecord {
-        fun col(name: String) = c.getColumnIndexOrThrow(name)
-        fun str(name: String): String? = c.getStringOrNull(col(name))
-        fun intOrNull(name: String): Int? = c.getIntOrNull(col(name))
-        fun dblOrNull(name: String): Double? = c.getDoubleOrNull(col(name))
-        fun dur(prefix: String): DurationValue {
-            val mins = intOrNull("${prefix}_minutes")
-            val dec = dblOrNull("${prefix}_decimal")
-            val fmtStr = str("${prefix}_origin_format") ?: DurationOriginFormat.CALCULATED.name
+    private class FlightCursorColumns(c: Cursor) {
+        val id = c.getColumnIndexOrThrow("id")
+        val source = c.getColumnIndexOrThrow("source")
+        val isCivRegistered = c.getColumnIndexOrThrow("is_civ_registered")
+        val createdAtMillis = c.getColumnIndexOrThrow("created_at_millis")
+        val civRegisteredAt = c.getColumnIndexOrThrow("civ_registered_at")
+        val flightDate = c.getColumnIndexOrThrow("flight_date")
+        val aircraftReg = c.getColumnIndexOrThrow("aircraft_reg")
+        val aircraftRegNorm = c.getColumnIndexOrThrow("aircraft_reg_norm")
+        val aircraftModel = c.getColumnIndexOrThrow("aircraft_model")
+        val aircraftManufacturer = c.getColumnIndexOrThrow("aircraft_manufacturer")
+        val aircraftSerial = c.getColumnIndexOrThrow("aircraft_serial")
+        val aircraftCategory = c.getColumnIndexOrThrow("aircraft_category")
+        val habilitacao = c.getColumnIndexOrThrow("habilitacao")
+        val logbookNumber = c.getColumnIndexOrThrow("logbook_number")
+        val logbookPage = c.getColumnIndexOrThrow("logbook_page")
+        val logbookLineNumber = c.getColumnIndexOrThrow("logbook_line_number")
+        val natureza = c.getColumnIndexOrThrow("natureza")
+        val tpx = c.getColumnIndexOrThrow("tpx")
+        val experimental = c.getColumnIndexOrThrow("experimental")
+        val originIcao = c.getColumnIndexOrThrow("origin_icao")
+        val destinationIcao = c.getColumnIndexOrThrow("destination_icao")
+        val engineStartUtc = c.getColumnIndexOrThrow("engine_start_utc")
+        val takeoffUtc = c.getColumnIndexOrThrow("takeoff_utc")
+        val landingUtc = c.getColumnIndexOrThrow("landing_utc")
+        val engineCutoffUtc = c.getColumnIndexOrThrow("engine_cutoff_utc")
+        val dayMinutes = c.getColumnIndexOrThrow("day_minutes")
+        val dayDecimal = c.getColumnIndexOrThrow("day_decimal")
+        val dayOriginFormat = c.getColumnIndexOrThrow("day_origin_format")
+        val nightMinutes = c.getColumnIndexOrThrow("night_minutes")
+        val nightDecimal = c.getColumnIndexOrThrow("night_decimal")
+        val nightOriginFormat = c.getColumnIndexOrThrow("night_origin_format")
+        val vfrMinutes = c.getColumnIndexOrThrow("vfr_minutes")
+        val vfrDecimal = c.getColumnIndexOrThrow("vfr_decimal")
+        val vfrOriginFormat = c.getColumnIndexOrThrow("vfr_origin_format")
+        val ifrRealMinutes = c.getColumnIndexOrThrow("ifr_real_minutes")
+        val ifrRealDecimal = c.getColumnIndexOrThrow("ifr_real_decimal")
+        val ifrRealOriginFormat = c.getColumnIndexOrThrow("ifr_real_origin_format")
+        val ifrHoodMinutes = c.getColumnIndexOrThrow("ifr_hood_minutes")
+        val ifrHoodDecimal = c.getColumnIndexOrThrow("ifr_hood_decimal")
+        val ifrHoodOriginFormat = c.getColumnIndexOrThrow("ifr_hood_origin_format")
+        val totalMinutes = c.getColumnIndexOrThrow("total_minutes")
+        val totalDecimal = c.getColumnIndexOrThrow("total_decimal")
+        val totalOriginFormat = c.getColumnIndexOrThrow("total_origin_format")
+        val navMinutes = c.getColumnIndexOrThrow("nav_minutes")
+        val navDecimal = c.getColumnIndexOrThrow("nav_decimal")
+        val navOriginFormat = c.getColumnIndexOrThrow("nav_origin_format")
+        val simMinutes = c.getColumnIndexOrThrow("sim_minutes")
+        val simDecimal = c.getColumnIndexOrThrow("sim_decimal")
+        val simOriginFormat = c.getColumnIndexOrThrow("sim_origin_format")
+        val roleName = c.getColumnIndexOrThrow("role_name")
+        val pilotCanac = c.getColumnIndexOrThrow("pilot_canac")
+        val isOtherCanacFlight = c.getColumnIndexOrThrow("is_other_canac_flight")
+        val participatingPilot = c.getColumnIndexOrThrow("participating_pilot")
+        val landings = c.getColumnIndexOrThrow("landings")
+        val cycles = c.getColumnIndexOrThrow("cycles")
+        val fuelTotal = c.getColumnIndexOrThrow("fuel_total")
+        val pob = c.getColumnIndexOrThrow("pob")
+        val cargo = c.getColumnIndexOrThrow("cargo")
+        val navMiles = c.getColumnIndexOrThrow("nav_miles")
+        val observations = c.getColumnIndexOrThrow("observations")
+        val occurrencesNote = c.getColumnIndexOrThrow("occurrences_note")
+        val initialRule = c.getColumnIndexOrThrow("initial_rule")
+        val ruleTransitionsJson = c.getColumnIndexOrThrow("rule_transitions_json")
+        val maintNextType = c.getColumnIndexOrThrow("maint_next_type")
+        val maintNextAtHours = c.getColumnIndexOrThrow("maint_next_at_hours")
+        val maintRemainingHours = c.getColumnIndexOrThrow("maint_remaining_hours")
+        val photoUri = c.getColumnIndexOrThrow("photo_uri")
+    }
+
+    private fun fromCursor(c: Cursor, cols: FlightCursorColumns): FlightRecord {
+        fun dur(minCol: Int, decCol: Int, fmtCol: Int): DurationValue {
+            val mins = c.getIntOrNull(minCol)
+            val dec = c.getDoubleOrNull(decCol)
+            val fmtStr = c.getStringOrNull(fmtCol) ?: DurationOriginFormat.CALCULATED.name
             val fmt = runCatching { DurationOriginFormat.valueOf(fmtStr) }.getOrDefault(DurationOriginFormat.CALCULATED)
             return DurationValue(mins, dec, fmt)
         }
 
-        val transitionsJson = str("rule_transitions_json")
+        val transitionsJson = c.getStringOrNull(cols.ruleTransitionsJson)
         val transitions: List<RuleTransition> = if (transitionsJson.isNullOrBlank()) {
             emptyList()
         } else {
@@ -733,57 +762,57 @@ class FlightRepository(
         }
 
         return FlightRecord(
-            id = c.getLong(col("id")),
-            source = runCatching { FlightSource.valueOf(c.getString(col("source"))) }.getOrDefault(FlightSource.MANUAL),
-            isCivRegistered = c.getInt(col("is_civ_registered")) == 1,
-            createdAtMillis = c.getLong(col("created_at_millis")),
-            civRegisteredAt = str("civ_registered_at"),
-            date = c.getString(col("flight_date")),
-            aircraftRegistration = c.getString(col("aircraft_reg")),
-            aircraftRegistrationNormalized = c.getString(col("aircraft_reg_norm")),
-            aircraftModel = c.getString(col("aircraft_model")),
-            aircraftManufacturer = str("aircraft_manufacturer"),
-            aircraftSerialNumber = str("aircraft_serial"),
-            aircraftCategory = str("aircraft_category"),
-            habilitacao = str("habilitacao"),
-            logbookNumber = str("logbook_number"),
-            logbookPageNumber = str("logbook_page"),
-            logbookLineNumber = intOrNull("logbook_line_number"),
-            natureza = str("natureza"),
-            tpx = str("tpx"),
-            experimental = str("experimental"),
-            originIcao = c.getString(col("origin_icao")),
-            destinationIcao = c.getString(col("destination_icao")),
-            engineStartUtc = str("engine_start_utc"),
-            takeoffUtc = str("takeoff_utc"),
-            landingUtc = str("landing_utc"),
-            engineCutoffUtc = str("engine_cutoff_utc"),
-            dayDuration = dur("day"),
-            nightDuration = dur("night"),
-            vfrDuration = dur("vfr"),
-            ifrRealDuration = dur("ifr_real"),
-            ifrHoodDuration = dur("ifr_hood"),
-            totalDuration = dur("total"),
-            navigationDuration = dur("nav"),
-            simulatorDuration = dur("sim"),
-            roleName = c.getString(col("role_name")),
-            pilotCanac = str("pilot_canac"),
-            isOtherCanacFlight = c.getInt(col("is_other_canac_flight")) == 1,
-            participatingPilot = str("participating_pilot"),
-            landings = c.getInt(col("landings")),
-            cycles = intOrNull("cycles"),
-            fuelTotal = str("fuel_total"),
-            pob = intOrNull("pob"),
-            cargo = str("cargo"),
-            navigationMiles = dblOrNull("nav_miles"),
-            observations = str("observations"),
-            occurrencesNote = str("occurrences_note"),
-            initialRule = runCatching { FlightRule.valueOf(str("initial_rule") ?: "VFR") }.getOrDefault(FlightRule.VFR),
+            id = c.getLong(cols.id),
+            source = runCatching { FlightSource.valueOf(c.getString(cols.source)) }.getOrDefault(FlightSource.MANUAL),
+            isCivRegistered = c.getInt(cols.isCivRegistered) == 1,
+            createdAtMillis = c.getLong(cols.createdAtMillis),
+            civRegisteredAt = c.getStringOrNull(cols.civRegisteredAt),
+            date = c.getString(cols.flightDate),
+            aircraftRegistration = c.getString(cols.aircraftReg),
+            aircraftRegistrationNormalized = c.getString(cols.aircraftRegNorm),
+            aircraftModel = c.getString(cols.aircraftModel),
+            aircraftManufacturer = c.getStringOrNull(cols.aircraftManufacturer),
+            aircraftSerialNumber = c.getStringOrNull(cols.aircraftSerial),
+            aircraftCategory = c.getStringOrNull(cols.aircraftCategory),
+            habilitacao = c.getStringOrNull(cols.habilitacao),
+            logbookNumber = c.getStringOrNull(cols.logbookNumber),
+            logbookPageNumber = c.getStringOrNull(cols.logbookPage),
+            logbookLineNumber = c.getIntOrNull(cols.logbookLineNumber),
+            natureza = c.getStringOrNull(cols.natureza),
+            tpx = c.getStringOrNull(cols.tpx),
+            experimental = c.getStringOrNull(cols.experimental),
+            originIcao = c.getString(cols.originIcao),
+            destinationIcao = c.getString(cols.destinationIcao),
+            engineStartUtc = c.getStringOrNull(cols.engineStartUtc),
+            takeoffUtc = c.getStringOrNull(cols.takeoffUtc),
+            landingUtc = c.getStringOrNull(cols.landingUtc),
+            engineCutoffUtc = c.getStringOrNull(cols.engineCutoffUtc),
+            dayDuration = dur(cols.dayMinutes, cols.dayDecimal, cols.dayOriginFormat),
+            nightDuration = dur(cols.nightMinutes, cols.nightDecimal, cols.nightOriginFormat),
+            vfrDuration = dur(cols.vfrMinutes, cols.vfrDecimal, cols.vfrOriginFormat),
+            ifrRealDuration = dur(cols.ifrRealMinutes, cols.ifrRealDecimal, cols.ifrRealOriginFormat),
+            ifrHoodDuration = dur(cols.ifrHoodMinutes, cols.ifrHoodDecimal, cols.ifrHoodOriginFormat),
+            totalDuration = dur(cols.totalMinutes, cols.totalDecimal, cols.totalOriginFormat),
+            navigationDuration = dur(cols.navMinutes, cols.navDecimal, cols.navOriginFormat),
+            simulatorDuration = dur(cols.simMinutes, cols.simDecimal, cols.simOriginFormat),
+            roleName = c.getString(cols.roleName),
+            pilotCanac = c.getStringOrNull(cols.pilotCanac),
+            isOtherCanacFlight = c.getInt(cols.isOtherCanacFlight) == 1,
+            participatingPilot = c.getStringOrNull(cols.participatingPilot),
+            landings = c.getInt(cols.landings),
+            cycles = c.getIntOrNull(cols.cycles),
+            fuelTotal = c.getStringOrNull(cols.fuelTotal),
+            pob = c.getIntOrNull(cols.pob),
+            cargo = c.getStringOrNull(cols.cargo),
+            navigationMiles = c.getDoubleOrNull(cols.navMiles),
+            observations = c.getStringOrNull(cols.observations),
+            occurrencesNote = c.getStringOrNull(cols.occurrencesNote),
+            initialRule = runCatching { FlightRule.valueOf(c.getStringOrNull(cols.initialRule) ?: "VFR") }.getOrDefault(FlightRule.VFR),
             ruleTransitions = transitions,
-            maintenanceNextType = str("maint_next_type"),
-            maintenanceNextAtHours = dblOrNull("maint_next_at_hours"),
-            maintenanceRemainingHours = dblOrNull("maint_remaining_hours"),
-            photoUri = str("photo_uri")
+            maintenanceNextType = c.getStringOrNull(cols.maintNextType),
+            maintenanceNextAtHours = c.getDoubleOrNull(cols.maintNextAtHours),
+            maintenanceRemainingHours = c.getDoubleOrNull(cols.maintRemainingHours),
+            photoUri = c.getStringOrNull(cols.photoUri)
         )
     }
 

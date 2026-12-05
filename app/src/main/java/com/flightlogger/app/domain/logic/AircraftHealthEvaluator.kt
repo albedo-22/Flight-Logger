@@ -44,6 +44,9 @@ object AircraftHealthEvaluator {
         var legCount: Int = 0
     )
 
+    private fun parseLogbookPageNumber(raw: String?): Int? =
+        raw?.filter { it.isDigit() }?.toIntOrNull()
+
     fun calculateAverageFuelBurnLph(
         regFlights: List<FlightRecord>,
         windowDays: Int,
@@ -56,10 +59,11 @@ object AircraftHealthEvaluator {
             .sortedWith(
                 compareBy<FlightRecord> { it.date }
                     .thenBy { FlightTimeCalculator.normalizeClockHhmm(it.engineStartUtc) ?: "99:99" }
-                    .thenBy { it.logbookPageNumber?.filter { ch -> ch.isDigit() }?.toIntOrNull() ?: Int.MAX_VALUE }
+                    .thenBy { parseLogbookPageNumber(it.logbookPageNumber) ?: Int.MAX_VALUE }
                     .thenBy { it.logbookLineNumber ?: Int.MAX_VALUE }
                     .thenBy { it.id }
             )
+        val fuelByIndex = chronological.map { parseFuelLiters(it.fuelTotal) }
 
         val blocks = mutableListOf<BlockAccum>()
         var currentBlock: BlockAccum? = null
@@ -71,14 +75,13 @@ object AircraftHealthEvaluator {
 
         for (i in 0 until chronological.lastIndex) {
             val curr = chronological[i]
-            val next = chronological[i + 1]
             val currDate = runCatching { LocalDate.parse(curr.date.trim()) }.getOrNull()
             if (currDate == null || currDate.isBefore(cutoffDate)) {
                 closeCurrentBlock()
                 continue
             }
-            val currFuel = parseFuelLiters(curr.fuelTotal)
-            val nextFuel = parseFuelLiters(next.fuelTotal)
+            val currFuel = fuelByIndex[i]
+            val nextFuel = fuelByIndex[i + 1]
             if (currFuel == null || nextFuel == null) {
                 closeCurrentBlock()
                 continue
@@ -130,11 +133,16 @@ object AircraftHealthEvaluator {
             .filter { it.aircraftRegistrationNormalized.isNotBlank() }
             .groupBy { it.aircraftRegistrationNormalized }
 
+        val regsWithFuel = flightsByReg
+            .filterValues { list -> list.any { parseFuelLiters(it.fuelTotal) != null } }
+            .keys
+
         val monitoredRegs = (
             vorByReg.keys +
                 flightsByReg.filterValues { list ->
-                    list.any { it.maintenanceRemainingHours != null || parseFuelLiters(it.fuelTotal) != null }
-                }.keys
+                    list.any { it.maintenanceRemainingHours != null }
+                }.keys +
+                regsWithFuel
             ).distinct()
 
         return monitoredRegs.map { regNorm ->
@@ -142,7 +150,7 @@ object AircraftHealthEvaluator {
             val sortedFlights = regFlights.sortedWith(
                 compareByDescending<FlightRecord> { it.date }
                     .thenByDescending { FlightTimeCalculator.normalizeClockHhmm(it.engineStartUtc) ?: "" }
-                    .thenByDescending { it.logbookPageNumber?.filter { ch -> ch.isDigit() }?.toIntOrNull() ?: 0 }
+                    .thenByDescending { parseLogbookPageNumber(it.logbookPageNumber) ?: 0 }
                     .thenByDescending { it.logbookLineNumber ?: 0 }
                     .thenByDescending { it.id }
             )
@@ -193,7 +201,7 @@ object AircraftHealthEvaluator {
                 windowDays = safeFuelDays,
                 today = today
             )
-            val hasFuelRecords = regFlights.any { parseFuelLiters(it.fuelTotal) != null }
+            val hasFuelRecords = regNorm in regsWithFuel
 
             AircraftHealthStatus(
                 registration = displayReg,
@@ -231,13 +239,13 @@ object AircraftHealthEvaluator {
                 val days = status.vorDaysRemaining
                 val msg = when {
                     !vor.isApprovedForIfr ->
-                        "${status.registration}: Check VOR (${formatIsoToBr(vor.checkDate)}) REPROVADO para IFR."
+                        "${status.registration}: Check VOR (${FlightTimeCalculator.formatIsoDateBr(vor.checkDate)}) REPROVADO para IFR."
                     days != null && days < 0L ->
-                        "${status.registration}: Check VOR vencido há ${-days} dia(s) (venceu em ${formatIsoToBr(vor.expirationDate)})."
+                        "${status.registration}: Check VOR vencido há ${-days} dia(s) (venceu em ${FlightTimeCalculator.formatIsoDateBr(vor.expirationDate)})."
                     days == 0L ->
-                        "${status.registration}: Check VOR vence HOJE (${formatIsoToBr(vor.expirationDate)})."
+                        "${status.registration}: Check VOR vence HOJE (${FlightTimeCalculator.formatIsoDateBr(vor.expirationDate)})."
                     else ->
-                        "${status.registration}: Check VOR vence em $days dia(s) (${formatIsoToBr(vor.expirationDate)})."
+                        "${status.registration}: Check VOR vence em $days dia(s) (${FlightTimeCalculator.formatIsoDateBr(vor.expirationDate)})."
                 }
                 alerts.add(
                     AircraftAlertItem(
@@ -275,10 +283,5 @@ object AircraftHealthEvaluator {
         AlertSeverity.CRITICAL -> 2
         AlertSeverity.WARNING -> 1
         else -> 0
-    }
-
-    private fun formatIsoToBr(iso: String): String {
-        val parts = iso.split("-")
-        return if (parts.size == 3) "${parts[2]}/${parts[1]}/${parts[0]}" else iso
     }
 }

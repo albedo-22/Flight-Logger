@@ -100,7 +100,7 @@ class GoogleDriveBackupManager(
             val previousIds = listAllBackupFilesInternal(accessToken).map { it.id }
 
             // 2. Upload as staging file so connection drops never touch existing backup
-            val stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss"))
+            val stamp = LocalDateTime.now().format(STAGING_TIMESTAMP_FORMATTER)
             val stagingName = "$STAGING_PREFIX$stamp.json"
             val metadataJson = gson.toJson(
                 mapOf(
@@ -243,5 +243,6 @@ class GoogleDriveBackupManager(
     companion object {
         const val FINAL_FILE_NAME = "flight_logger_backup_latest.json"
         const val STAGING_PREFIX = "flight_logger_backup_staging_"
+        private val STAGING_TIMESTAMP_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss")
     }
 }

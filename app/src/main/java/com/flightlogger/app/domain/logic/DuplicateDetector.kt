@@ -18,43 +18,13 @@ data class PhotoFlightMatch(
 
 object DuplicateDetector {
 
+    private val NON_ALPHANUM_REGEX = Regex("[^A-Z0-9]")
+
     fun normalizeRegistration(registration: String?): String {
         return registration
             ?.uppercase(Locale.US)
-            ?.replace(Regex("[^A-Z0-9]"), "")
+            ?.replace(NON_ALPHANUM_REGEX, "")
             .orEmpty()
-    }
-
-    /**
-     * Checks whether a candidate flight extracted from a logbook photo matches an existing flight in the DB.
-     * - If existing flight has clock times (engineStart/takeoff), match by Date + NormalizedReg + Orig + Dest + clock time.
-     * - If existing flight came from CIV (no clock times), match by Date + NormalizedReg + Orig + Dest + total duration within +/- 6 min.
-     */
-    fun isPhotoFlightDuplicate(candidate: FlightRecord, existingFlights: List<FlightRecord>): Boolean {
-        val candReg = normalizeRegistration(candidate.aircraftRegistration)
-        val candOrig = candidate.originIcao.trim().uppercase(Locale.US)
-        val candDest = candidate.destinationIcao.trim().uppercase(Locale.US)
-        val candStart = FlightTimeCalculator.normalizeClockHhmm(candidate.engineStartUtc)
-        val candTakeoff = FlightTimeCalculator.normalizeClockHhmm(candidate.takeoffUtc)
-        val candTotal = candidate.effectiveTotalMinutes()
-
-        return existingFlights.any { existing ->
-            if (existing.date != candidate.date) return@any false
-            if (normalizeRegistration(existing.aircraftRegistration) != candReg) return@any false
-            if (!existing.originIcao.trim().equals(candOrig, ignoreCase = true)) return@any false
-            if (!existing.destinationIcao.trim().equals(candDest, ignoreCase = true)) return@any false
-
-            val existStart = FlightTimeCalculator.normalizeClockHhmm(existing.engineStartUtc)
-            val existTakeoff = FlightTimeCalculator.normalizeClockHhmm(existing.takeoffUtc)
-
-            if (existStart != null || existTakeoff != null) {
-                (candStart != null && candStart == existStart) ||
-                    (candTakeoff != null && candTakeoff == existTakeoff)
-            } else {
-                val existTotal = existing.effectiveTotalMinutes()
-                abs(candTotal - existTotal) <= 6
-            }
-        }
     }
 
     /**
@@ -68,7 +38,9 @@ object DuplicateDetector {
         existingFlights: List<FlightRecord>
     ): List<PhotoFlightMatch> {
         val usedCivIds = mutableSetOf<Long>()
-        val orderedExisting = existingFlights.sortedBy { it.id }
+        val existingByDateAndReg = existingFlights
+            .sortedBy { it.id }
+            .groupBy { it.date to normalizeRegistration(it.aircraftRegistration) }
 
         return candidates.map { candidate ->
             val candReg = normalizeRegistration(candidate.aircraftRegistration)
@@ -78,10 +50,10 @@ object DuplicateDetector {
             val candTakeoff = FlightTimeCalculator.normalizeClockHhmm(candidate.takeoffUtc)
             val candTotal = candidate.effectiveTotalMinutes()
 
+            val sameDateRegFlights = existingByDateAndReg[candidate.date to candReg].orEmpty()
+
             // 1. Exact clock-time match against any existing flight (already has logbook data)
-            val clockDuplicate = orderedExisting.firstOrNull { existing ->
-                if (existing.date != candidate.date) return@firstOrNull false
-                if (normalizeRegistration(existing.aircraftRegistration) != candReg) return@firstOrNull false
+            val clockDuplicate = sameDateRegFlights.firstOrNull { existing ->
                 if (!existing.originIcao.trim().equals(candOrig, ignoreCase = true)) return@firstOrNull false
                 if (!existing.destinationIcao.trim().equals(candDest, ignoreCase = true)) return@firstOrNull false
 
@@ -91,11 +63,7 @@ object DuplicateDetector {
                     (existTakeoff != null && candTakeoff != null && candTakeoff == existTakeoff)
             }
 
-            val sameDateRegCiv = orderedExisting.filter { existing ->
-                existing.isCivRegistered &&
-                    existing.date == candidate.date &&
-                    normalizeRegistration(existing.aircraftRegistration) == candReg
-            }
+            val sameDateRegCiv = sameDateRegFlights.filter { it.isCivRegistered }
             val sameLegCiv = sameDateRegCiv.filter { existing ->
                 existing.originIcao.trim().equals(candOrig, ignoreCase = true) &&
                     existing.destinationIcao.trim().equals(candDest, ignoreCase = true)
@@ -150,34 +118,6 @@ object DuplicateDetector {
                 alternativeCivCandidates = sameLegCiv.ifEmpty { sameDateRegCiv }
             )
         }
-    }
-
-    /**
-     * Filters new records from an XLT import against already-stored CIV records using a multiset signature
-     * so legitimate identical legs flown twice on the same day are preserved while re-importing the same
-     * XLT file does not create duplicates.
-     */
-    fun filterNewCivImports(
-        imported: List<FlightRecord>,
-        existing: List<FlightRecord>
-    ): List<FlightRecord> {
-        val existingCounts = mutableMapOf<String, Int>()
-        existing.filter { it.isCivRegistered }.forEach { rec ->
-            val sig = civSignature(rec)
-            existingCounts[sig] = (existingCounts[sig] ?: 0) + 1
-        }
-
-        val toInsert = mutableListOf<FlightRecord>()
-        for (rec in imported) {
-            val sig = civSignature(rec)
-            val remaining = existingCounts[sig] ?: 0
-            if (remaining > 0) {
-                existingCounts[sig] = remaining - 1
-            } else {
-                toInsert.add(rec)
-            }
-        }
-        return toInsert
     }
 
     fun civSignature(rec: FlightRecord): String {

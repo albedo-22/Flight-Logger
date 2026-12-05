@@ -51,8 +51,6 @@ class LogbookPageProcessor(
     private val deceaApiClient: DeceaApiClient
 ) {
     private data class DraftLine(
-        val pageIndex: Int,
-        val line: ExtractedLogbookLine,
         val lineNumber: Int,
         val draftRecord: FlightRecord,
         val writtenTotals: ExtractedWrittenTotals
@@ -208,15 +206,13 @@ class LogbookPageProcessor(
                 vfr = FlightTimeCalculator.parseDurationText(line.vfr),
                 ifrReal = FlightTimeCalculator.parseDurationText(line.ifrReal),
                 ifrSobCapota = FlightTimeCalculator.parseDurationText(line.ifrSobCapota),
-                total = FlightTimeCalculator.parseDurationText(line.total),
+                total = writtenTotal,
                 geminiAlertNote = geminiAlertNote,
                 geminiAlertFields = geminiAlertFields
             )
 
             draftLines.add(
                 DraftLine(
-                    pageIndex = idx,
-                    line = line,
                     lineNumber = lineNumber,
                     draftRecord = draftRecord,
                     writtenTotals = writtenTotals
@@ -234,7 +230,6 @@ class LogbookPageProcessor(
         val candidates = draftLines.mapIndexed { i, draftItem ->
             val match = matches[i]
             val baseRecord = draftItem.draftRecord
-            val line = draftItem.line
 
             when (match.action) {
                 PhotoMatchAction.ENRICH_CIV -> {
@@ -261,22 +256,22 @@ class LogbookPageProcessor(
                 PhotoMatchAction.SKIP_DUPLICATE -> {
                     val completedRecord = buildNewFlightRecordWithDecea(
                         baseRecord = baseRecord,
-                        line = line,
+                        writtenTotals = draftItem.writtenTotals,
                         settings = settings,
                         lookupDecea = false
                     )
                     ReviewFlightCandidate(
                         lineNumber = draftItem.lineNumber,
-                        record = completedRecord.first,
+                        record = completedRecord.record,
                         action = PhotoMatchAction.SKIP_DUPLICATE,
                         matchedCivFlight = match.matchedFlight,
                         alternativeCivCandidates = match.alternativeCivCandidates,
                         enrichmentPatch = baseRecord.toLogbookEnrichmentPatch(),
                         isDuplicate = true,
                         selectedForImport = false,
-                        deceaOriginSunriseUtc = completedRecord.second,
-                        deceaDestSunsetUtc = completedRecord.third,
-                        deceaLookupNote = completedRecord.fourth,
+                        deceaOriginSunriseUtc = completedRecord.sunriseUtc,
+                        deceaDestSunsetUtc = completedRecord.sunsetUtc,
+                        deceaLookupNote = completedRecord.note,
                         writtenTotals = draftItem.writtenTotals,
                         validationWarnings = emptyList()
                     )
@@ -284,30 +279,30 @@ class LogbookPageProcessor(
                 PhotoMatchAction.INSERT_NEW -> {
                     val completedRecord = buildNewFlightRecordWithDecea(
                         baseRecord = baseRecord,
-                        line = line,
+                        writtenTotals = draftItem.writtenTotals,
                         settings = settings,
                         lookupDecea = !baseRecord.isOtherCanacFlight
                     )
                     val warnings = LogbookValidationEngine.validateNewFlight(
-                        record = completedRecord.first,
+                        record = completedRecord.record,
                         calculationBase = settings.calculationBase,
-                        deceaOriginSunriseUtc = completedRecord.second,
-                        deceaDestSunsetUtc = completedRecord.third,
+                        deceaOriginSunriseUtc = completedRecord.sunriseUtc,
+                        deceaDestSunsetUtc = completedRecord.sunsetUtc,
                         geminiAlertNote = draftItem.writtenTotals.geminiAlertNote,
                         geminiAlertFields = draftItem.writtenTotals.geminiAlertFields
                     )
                     ReviewFlightCandidate(
                         lineNumber = draftItem.lineNumber,
-                        record = completedRecord.first,
+                        record = completedRecord.record,
                         action = PhotoMatchAction.INSERT_NEW,
                         matchedCivFlight = null,
                         alternativeCivCandidates = match.alternativeCivCandidates,
                         enrichmentPatch = baseRecord.toLogbookEnrichmentPatch(),
                         isDuplicate = false,
                         selectedForImport = true,
-                        deceaOriginSunriseUtc = completedRecord.second,
-                        deceaDestSunsetUtc = completedRecord.third,
-                        deceaLookupNote = completedRecord.fourth,
+                        deceaOriginSunriseUtc = completedRecord.sunriseUtc,
+                        deceaDestSunsetUtc = completedRecord.sunsetUtc,
+                        deceaLookupNote = completedRecord.note,
                         writtenTotals = draftItem.writtenTotals,
                         validationWarnings = warnings
                     )
@@ -382,16 +377,11 @@ class LogbookPageProcessor(
         val sunriseUtc: String?,
         val sunsetUtc: String?,
         val note: String?
-    ) {
-        val first get() = record
-        val second get() = sunriseUtc
-        val third get() = sunsetUtc
-        val fourth get() = note
-    }
+    )
 
     private suspend fun buildNewFlightRecordWithDecea(
         baseRecord: FlightRecord,
-        line: ExtractedLogbookLine,
+        writtenTotals: ExtractedWrittenTotals,
         settings: AppSettings,
         lookupDecea: Boolean
     ): BuiltRecord {
@@ -403,11 +393,11 @@ class LogbookPageProcessor(
         val landingUtc = baseRecord.landingUtc
         val cutoffUtc = baseRecord.engineCutoffUtc
 
-        val writtenDay = FlightTimeCalculator.parseDurationText(line.diurno)
-        val writtenNight = FlightTimeCalculator.parseDurationText(line.noturno)
-        val writtenVfr = FlightTimeCalculator.parseDurationText(line.vfr)
-        val writtenIfrReal = FlightTimeCalculator.parseDurationText(line.ifrReal)
-        val ifrHoodDur = FlightTimeCalculator.parseDurationText(line.ifrSobCapota) ?: DurationValue()
+        val writtenDay = writtenTotals.diurno
+        val writtenNight = writtenTotals.noturno
+        val writtenVfr = writtenTotals.vfr
+        val writtenIfrReal = writtenTotals.ifrReal
+        val ifrHoodDur = writtenTotals.ifrSobCapota ?: DurationValue()
 
         val origDecea = if (lookupDecea && origin.length >= 3) {
             deceaApiClient.fetchAerodromeData(origin, isoDate, settings.deceaApiKey, settings.deceaApiPass)
@@ -451,10 +441,8 @@ class LogbookPageProcessor(
         }
 
         val baseMin = baseInterval?.let { FlightTimeCalculator.durationMinutesUtc(it.first, it.second) }
-        val hasWrittenVfr = writtenVfr != null &&
-            ((writtenVfr.minutes ?: 0) > 0 || (writtenVfr.originalDecimal ?: 0.0) > 0.0)
-        val hasWrittenIfr = writtenIfrReal != null &&
-            ((writtenIfrReal.minutes ?: 0) > 0 || (writtenIfrReal.originalDecimal ?: 0.0) > 0.0)
+        val hasWrittenVfr = writtenVfr?.isPositive == true
+        val hasWrittenIfr = writtenIfrReal?.isPositive == true
 
         val finalVfrDur: DurationValue
         val finalIfrRealDur: DurationValue
@@ -511,15 +499,21 @@ class LogbookPageProcessor(
 
     private fun normalizeLogbookDate(raw: String?): String {
         val clean = raw?.trim().orEmpty()
-        Regex("^(\\d{4})-(\\d{2})-(\\d{2})$").matchEntire(clean)?.let { return clean }
-        Regex("^(\\d{2})/(\\d{2})/(\\d{4})$").matchEntire(clean)?.let { m ->
+        ISO_DATE_REGEX.matchEntire(clean)?.let { return clean }
+        BR_DATE_4Y_REGEX.matchEntire(clean)?.let { m ->
             val (dd, mm, yyyy) = m.destructured
             return "$yyyy-$mm-$dd"
         }
-        Regex("^(\\d{2})/(\\d{2})/(\\d{2})$").matchEntire(clean)?.let { m ->
+        BR_DATE_2Y_REGEX.matchEntire(clean)?.let { m ->
             val (dd, mm, yy) = m.destructured
             return "20$yy-$mm-$dd"
         }
         return java.time.LocalDate.now().toString()
+    }
+
+    companion object {
+        private val ISO_DATE_REGEX = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$")
+        private val BR_DATE_4Y_REGEX = Regex("^(\\d{2})/(\\d{2})/(\\d{4})$")
+        private val BR_DATE_2Y_REGEX = Regex("^(\\d{2})/(\\d{2})/(\\d{2})$")
     }
 }

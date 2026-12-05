@@ -10,6 +10,8 @@ object OccurrenceResolver {
 
     private val lineMentionRegex = Regex("(?i)\\b(?:linha|lin\\.?)\\s*0*(\\d{1,2})\\b")
     private val dateMentionRegex = Regex("\\b(\\d{2})/(\\d{2})/(\\d{2,4})\\b")
+    private val lineStartDateRegex = Regex("^\\d{2}/\\d{2}/\\d{2,4}\\b")
+    private val isoDateRegex = Regex("^\\d{4}-\\d{2}-\\d{2}$")
 
     fun resolveForLine(
         lineNumber: Int?,
@@ -81,7 +83,7 @@ object OccurrenceResolver {
         val grouped = mutableListOf<String>()
         for (line in lines) {
             val startsNewEntry = lineMentionRegex.containsMatchIn(line) ||
-                Regex("^\\d{2}/\\d{2}/\\d{2,4}\\b").containsMatchIn(line)
+                lineStartDateRegex.containsMatchIn(line)
             if (grouped.isEmpty() || startsNewEntry) {
                 grouped.add(line)
             } else {
@@ -110,7 +112,7 @@ object OccurrenceResolver {
 
     private fun normalizeDate(raw: String?): String? {
         val clean = raw?.trim()?.takeIf { it.isNotEmpty() } ?: return null
-        Regex("^\\d{4}-\\d{2}-\\d{2}$").matchEntire(clean)?.let { return clean }
+        isoDateRegex.matchEntire(clean)?.let { return clean }
         return extractDateIso(clean)
     }
 }

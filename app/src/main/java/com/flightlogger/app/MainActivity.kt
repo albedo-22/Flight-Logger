@@ -19,7 +19,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -54,7 +53,6 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +64,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.flightlogger.app.data.media.CameraPhotoStore
 import com.flightlogger.app.domain.model.FlightSource
@@ -93,7 +92,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             val vm: MainViewModel = viewModel()
-            val settings by vm.settings.collectAsState()
+            val settings by vm.settings.collectAsStateWithLifecycle()
             val darkTheme = when (settings.themeMode) {
                 ThemeMode.SYSTEM -> isSystemInDarkTheme()
                 ThemeMode.LIGHT -> false
@@ -131,19 +130,19 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun FlightLoggerRoot(vm: MainViewModel = viewModel()) {
     val context = LocalContext.current
-    val flights by vm.flights.collectAsState()
-    val aircraftStatuses by vm.aircraftHealthStatuses.collectAsState()
-    val settings by vm.settings.collectAsState()
-    val dashboardFilter by vm.dashboardFilter.collectAsState()
-    val dashboardSummary by vm.dashboardSummary.collectAsState()
-    val logSearchQuery by vm.logSearchQuery.collectAsState()
-    val logCivFilter by vm.logCivFilter.collectAsState()
-    val reviewState by vm.reviewState.collectAsState()
-    val civReconciliationPlan by vm.civReconciliationPlan.collectAsState()
-    val snackbarMsg by vm.snackbarMessage.collectAsState()
-    val driveBusy by vm.driveBusy.collectAsState()
-    val localBackupBusy by vm.localBackupBusy.collectAsState()
-    val driveBackups by vm.driveBackups.collectAsState()
+    val flights by vm.flights.collectAsStateWithLifecycle()
+    val aircraftStatuses by vm.aircraftHealthStatuses.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val dashboardFilter by vm.dashboardFilter.collectAsStateWithLifecycle()
+    val dashboardSummary by vm.dashboardSummary.collectAsStateWithLifecycle()
+    val logSearchQuery by vm.logSearchQuery.collectAsStateWithLifecycle()
+    val logCivFilter by vm.logCivFilter.collectAsStateWithLifecycle()
+    val reviewState by vm.reviewState.collectAsStateWithLifecycle()
+    val civReconciliationPlan by vm.civReconciliationPlan.collectAsStateWithLifecycle()
+    val snackbarMsg by vm.snackbarMessage.collectAsStateWithLifecycle()
+    val driveBusy by vm.driveBusy.collectAsStateWithLifecycle()
+    val localBackupBusy by vm.localBackupBusy.collectAsStateWithLifecycle()
+    val driveBackups by vm.driveBackups.collectAsStateWithLifecycle()
 
     var currentTab by remember { mutableStateOf(MainTab.DASHBOARD) }
     val tabBackStack = remember { mutableStateListOf<MainTab>() }
@@ -316,7 +315,9 @@ fun FlightLoggerRoot(vm: MainViewModel = viewModel()) {
         return
     }
 
-    val selectedFlight = selectedFlightId?.let { id -> flights.firstOrNull { it.id == id } }
+    val selectedFlight = remember(selectedFlightId, flights) {
+        selectedFlightId?.let { id -> flights.firstOrNull { it.id == id } }
+    }
     if (selectedFlight != null) {
         FlightDetailScreen(
             flight = selectedFlight,
@@ -409,11 +410,14 @@ fun FlightLoggerRoot(vm: MainViewModel = viewModel()) {
     ) { innerPadding ->
         when (currentTab) {
             MainTab.DASHBOARD -> {
+                val pendingCivCount = remember(flights) {
+                    flights.count { it.isUserFlight() && !it.isCivRegistered }
+                }
                 DashboardScreen(
                     summary = dashboardSummary,
                     filter = dashboardFilter,
                     aircraftStatuses = aircraftStatuses,
-                    pendingCivCount = flights.count { it.isUserFlight() && !it.isCivRegistered },
+                    pendingCivCount = pendingCivCount,
                     canacConfigured = vm.isCanacConfigured(),
                     onToggleRole = vm::toggleRoleFilter,
                     onToggleModel = vm::toggleModelFilter,
@@ -443,9 +447,12 @@ fun FlightLoggerRoot(vm: MainViewModel = viewModel()) {
                 )
             }
             MainTab.SETTINGS -> {
+                val civImportedCount = remember(flights) {
+                    flights.count { it.source == FlightSource.CIV_IMPORT }
+                }
                 SettingsScreen(
                     settings = settings,
-                    civImportedCount = flights.count { it.source == FlightSource.CIV_IMPORT },
+                    civImportedCount = civImportedCount,
                     driveBusy = driveBusy,
                     localBackupBusy = localBackupBusy,
                     driveBackups = driveBackups,

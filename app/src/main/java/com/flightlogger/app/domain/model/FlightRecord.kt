@@ -45,7 +45,8 @@ data class DurationValue(
     val isEmpty: Boolean
         get() = minutes == null && originalDecimal == null
 
-    fun defaultShowsDecimal(): Boolean = false
+    val isPositive: Boolean
+        get() = (minutes ?: 0) > 0 || (originalDecimal ?: 0.0) > 0.0
 
     fun hasLogbookDecimal(): Boolean =
         originFormat == DurationOriginFormat.DECIMAL && originalDecimal != null
@@ -145,6 +146,30 @@ data class FlightRecord(
         maintenanceRemainingHours = maintenanceRemainingHours,
         occurrencesNote = occurrencesNote,
         photoUri = photoUri
+    )
+
+    fun applyLogbookEnrichmentPatch(patch: LogbookEnrichmentPatch): FlightRecord = copy(
+        engineStartUtc = patch.engineStartUtc,
+        takeoffUtc = patch.takeoffUtc,
+        landingUtc = patch.landingUtc,
+        engineCutoffUtc = patch.engineCutoffUtc,
+        fuelTotal = patch.fuelTotal,
+        pob = patch.pob,
+        cargo = patch.cargo,
+        cycles = patch.cycles,
+        natureza = patch.natureza,
+        pilotCanac = patch.pilotCanac,
+        aircraftManufacturer = patch.aircraftManufacturer,
+        aircraftSerialNumber = patch.aircraftSerialNumber,
+        aircraftCategory = patch.aircraftCategory,
+        logbookNumber = patch.logbookNumber,
+        logbookPageNumber = patch.logbookPageNumber,
+        logbookLineNumber = patch.logbookLineNumber,
+        maintenanceNextType = patch.maintenanceNextType,
+        maintenanceNextAtHours = patch.maintenanceNextAtHours,
+        maintenanceRemainingHours = patch.maintenanceRemainingHours,
+        occurrencesNote = patch.occurrencesNote,
+        photoUri = patch.photoUri
     )
 
     fun mergeWithIncomingLogbookPatch(incoming: LogbookEnrichmentPatch): LogbookEnrichmentPatch {

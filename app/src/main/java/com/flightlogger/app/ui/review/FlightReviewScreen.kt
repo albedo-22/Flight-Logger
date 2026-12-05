@@ -37,7 +37,6 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -77,7 +76,6 @@ import com.flightlogger.app.ui.components.RuleTransitionsEditor
 import com.flightlogger.app.ui.components.StatusPill
 import com.flightlogger.app.ui.components.ToggleableDurationChip
 import com.flightlogger.app.ui.components.UtcClockTimeTextField
-import com.flightlogger.app.ui.log.formatIsoDateBr
 import com.flightlogger.app.ui.theme.LocalFlightColors
 import java.util.Locale
 
@@ -104,7 +102,9 @@ fun FlightReviewScreen(
         },
         floatingActionButton = {
             if (state is ReviewUiState.Ready && (state.candidates.isNotEmpty() || state.detectedVorCheck != null)) {
-                val selectedCount = state.candidates.count { it.selectedForImport }
+                val selectedCount = remember(state.candidates) {
+                    state.candidates.count { it.selectedForImport }
+                }
                 val vorSelected = state.detectedVorCheck?.selectedForSave == true
                 val canSave = selectedCount > 0 || vorSelected
                 FloatingActionButton(
@@ -232,7 +232,9 @@ fun FlightReviewScreen(
                                             fontWeight = FontWeight.SemiBold
                                         )
                                     }
-                                    val linesWithWarnings = state.candidates.count { it.validationWarnings.isNotEmpty() }
+                                    val linesWithWarnings = remember(state.candidates) {
+                                        state.candidates.count { it.validationWarnings.isNotEmpty() }
+                                    }
                                     if (linesWithWarnings > 0) {
                                         Spacer(modifier = Modifier.height(6.dp))
                                         Text(
@@ -376,7 +378,7 @@ private fun VorCheckReviewCard(
             }
 
             Text(
-                text = "Vencimento (30 dias RBAC 91.171): ${formatIsoDateBr(rec.expirationDate)}",
+                text = "Vencimento (30 dias RBAC 91.171): ${FlightTimeCalculator.formatIsoDateBr(rec.expirationDate)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.secondary,
                 fontWeight = FontWeight.Medium
@@ -505,7 +507,7 @@ private fun EnrichCivCandidateCard(
                     }
                     Spacer(modifier = Modifier.height(3.dp))
                     Text(
-                        text = "${formatIsoDateBr(civ.date)} · ${civ.aircraftRegistration} (${civ.aircraftModel}) · ${civ.originIcao} → ${civ.destinationIcao} · Total ${FlightTimeCalculator.formatMinutesToHhmm(civ.effectiveTotalMinutes())} · ${civ.roleName}",
+                        text = "${FlightTimeCalculator.formatIsoDateBr(civ.date)} · ${civ.aircraftRegistration} (${civ.aircraftModel}) · ${civ.originIcao} → ${civ.destinationIcao} · Total ${FlightTimeCalculator.formatMinutesToHhmm(civ.effectiveTotalMinutes())} · ${civ.roleName}",
                         style = MaterialTheme.typography.bodySmall,
                         color = flightColors.onSuccessContainer
                     )
@@ -533,7 +535,7 @@ private fun EnrichCivCandidateCard(
                                 DropdownMenuItem(
                                     text = {
                                         Text(
-                                            "${formatIsoDateBr(alt.date)} · ${alt.originIcao}→${alt.destinationIcao} · ${FlightTimeCalculator.formatMinutesToHhmm(alt.effectiveTotalMinutes())} ($statusTag)"
+                                            "${FlightTimeCalculator.formatIsoDateBr(alt.date)} · ${alt.originIcao}→${alt.destinationIcao} · ${FlightTimeCalculator.formatMinutesToHhmm(alt.effectiveTotalMinutes())} ($statusTag)"
                                         )
                                     },
                                     onClick = {
@@ -878,7 +880,7 @@ private fun NewFlightCandidateCard(
                             DropdownMenuItem(
                                 text = {
                                     Text(
-                                        "${formatIsoDateBr(alt.date)} · ${alt.originIcao}→${alt.destinationIcao} · ${FlightTimeCalculator.formatMinutesToHhmm(alt.effectiveTotalMinutes())}"
+                                        "${FlightTimeCalculator.formatIsoDateBr(alt.date)} · ${alt.originIcao}→${alt.destinationIcao} · ${FlightTimeCalculator.formatMinutesToHhmm(alt.effectiveTotalMinutes())}"
                                     )
                                 },
                                 onClick = {
@@ -1020,8 +1022,8 @@ private fun NewFlightCandidateCard(
             }
 
             val hasWrittenRulesFromPhoto = !isManual && (
-                ((candidate.writtenTotals?.vfr?.minutes ?: 0) > 0 || (candidate.writtenTotals?.vfr?.originalDecimal ?: 0.0) > 0.0) ||
-                    ((candidate.writtenTotals?.ifrReal?.minutes ?: 0) > 0 || (candidate.writtenTotals?.ifrReal?.originalDecimal ?: 0.0) > 0.0)
+                candidate.writtenTotals?.vfr?.isPositive == true ||
+                    candidate.writtenTotals?.ifrReal?.isPositive == true
                 )
 
             if (!hasWrittenRulesFromPhoto) {

@@ -5,7 +5,6 @@ import com.flightlogger.app.domain.model.DurationValue
 import com.flightlogger.app.domain.model.FlightRecord
 import com.flightlogger.app.domain.model.FlightRule
 import com.flightlogger.app.domain.model.FlightSource
-import java.io.ByteArrayOutputStream
 import java.nio.charset.StandardCharsets
 import java.text.Normalizer
 import java.util.Locale
@@ -22,6 +21,9 @@ object AnacCivXltParser {
     private val trRegex = Regex("<tr[^>]*>(.*?)</tr>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
     private val tdRegex = Regex("<t[dh][^>]*>(.*?)</t[dh]>", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
     private val tagRegex = Regex("<[^>]+>")
+    private val DIACRITICS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+    private val NON_ALPHANUM_LOWER_REGEX = Regex("[^a-z0-9]")
+    private val BR_DATE_REGEX = Regex("^(\\d{2})/(\\d{2})/(\\d{4})$")
 
     fun parse(rawBytes: ByteArray): XltImportResult {
         val text = decodeMixedAnacBytes(rawBytes)
@@ -51,12 +53,7 @@ object AnacCivXltParser {
             if (row.size < 10) continue
             totalRowsRead++
 
-            fun cell(key: String, fallbackIdx: Int): String {
-                val idx = colIndex[key] ?: fallbackIdx
-                return if (idx in row.indices) row[idx].trim() else ""
-            }
-
-            val status = cell("status", 19)
+            val status = cellAt(row, colIndex, "status", 19)
             when {
                 status.equals("CADASTRADO", ignoreCase = true) -> {
                     parseRowToFlightRecord(row, colIndex)?.let { records.add(it) }
@@ -79,22 +76,29 @@ object AnacCivXltParser {
         )
     }
 
+    private fun cellAt(
+        row: List<String>,
+        colIndex: Map<String, Int>,
+        key: String,
+        fallbackIdx: Int
+    ): String {
+        val idx = colIndex[key] ?: fallbackIdx
+        return if (idx in row.indices) row[idx].trim() else ""
+    }
+
     private fun isExclusionStatus(status: String): Boolean {
         val decomposed = Normalizer.normalize(status.trim(), Normalizer.Form.NFD)
         val asciiUpper = decomposed
-            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(DIACRITICS_REGEX, "")
             .uppercase(Locale.US)
-        return asciiUpper.contains("EXCLUS") || asciiUpper.contains("EXCLU")
+        return asciiUpper.contains("EXCLU")
     }
 
     private fun parseRowToFlightRecord(
         row: List<String>,
         colIndex: Map<String, Int>
     ): FlightRecord? {
-        fun cell(key: String, fallbackIdx: Int): String {
-            val idx = colIndex[key] ?: fallbackIdx
-            return if (idx in row.indices) row[idx].trim() else ""
-        }
+        fun cell(key: String, fallbackIdx: Int): String = cellAt(row, colIndex, key, fallbackIdx)
 
         val rawDate = cell("data", 0)
         val isoDate = parseBrDateToIso(rawDate) ?: return null
@@ -229,14 +233,14 @@ object AnacCivXltParser {
     private fun normalizeHeader(text: String): String {
         val decomposed = Normalizer.normalize(text, Normalizer.Form.NFD)
         return decomposed
-            .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+            .replace(DIACRITICS_REGEX, "")
             .lowercase(Locale.US)
-            .replace(Regex("[^a-z0-9]"), "")
+            .replace(NON_ALPHANUM_LOWER_REGEX, "")
     }
 
     private fun parseBrDateToIso(brDate: String): String? {
         val clean = brDate.trim()
-        val match = Regex("^(\\d{2})/(\\d{2})/(\\d{4})$").matchEntire(clean) ?: return null
+        val match = BR_DATE_REGEX.matchEntire(clean) ?: return null
         val (dd, mm, yyyy) = match.destructured
         return "$yyyy-$mm-$dd"
     }

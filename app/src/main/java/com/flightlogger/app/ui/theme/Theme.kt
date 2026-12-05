@@ -10,14 +10,11 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-val NavyDeep = Color(0xFF0B1F3A)
-val SkyPrimary = Color(0xFF0284C7)
-val SkyBright = Color(0xFF38BDF8)
-val AmberPending = Color(0xFFD97706)
-val AmberContainer = Color(0xFFFEF3C7)
-val EmeraldVerified = Color(0xFF059669)
-val EmeraldContainer = Color(0xFFD1FAE5)
-val SlateSurface = Color(0xFFF4F7FB)
+private val NavyDeep = Color(0xFF0B1F3A)
+private val SkyPrimary = Color(0xFF0284C7)
+private val SkyBright = Color(0xFF38BDF8)
+private val AmberPending = Color(0xFFD97706)
+private val SlateSurface = Color(0xFFF4F7FB)
 
 @Immutable
 data class FlightExtendedColors(

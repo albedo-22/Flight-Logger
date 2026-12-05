@@ -40,6 +40,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
@@ -52,12 +53,8 @@ import com.flightlogger.app.domain.logic.CivMergeCandidate
 import com.flightlogger.app.domain.logic.CivReconciliationPlan
 import com.flightlogger.app.domain.logic.FlightTimeCalculator
 import com.flightlogger.app.ui.components.InfoLine
-import com.flightlogger.app.ui.log.formatIsoDateBr
-import com.flightlogger.app.ui.theme.AmberContainer
-import com.flightlogger.app.ui.theme.AmberPending
-import com.flightlogger.app.ui.theme.EmeraldContainer
-import com.flightlogger.app.ui.theme.EmeraldVerified
-import com.flightlogger.app.ui.theme.SkyPrimary
+import com.flightlogger.app.ui.components.StatusPill
+import com.flightlogger.app.ui.theme.LocalFlightColors
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,10 +66,14 @@ fun CivReconciliationScreen(
     onToggleMergeLinkMode: (Int, Boolean) -> Unit,
     onConfirm: () -> Unit
 ) {
-    val selectedDeletes = plan.deletions.count { it.selectedForDeletion }
-    val selectedMerges = plan.mergesWithLocalFlights.count { it.selectedForImport }
+    val (selectedDeletes, selectedMerges, mergesWithWarnings) = remember(plan) {
+        Triple(
+            plan.deletions.count { it.selectedForDeletion },
+            plan.mergesWithLocalFlights.count { it.selectedForImport },
+            plan.mergesWithLocalFlights.count { it.selectedForImport && it.selectedToMerge && it.warnings.isNotEmpty() }
+        )
+    }
     val newCount = plan.brandNewCivFlights.size
-    val mergesWithWarnings = plan.mergesWithLocalFlights.count { it.selectedForImport && it.selectedToMerge && it.warnings.isNotEmpty() }
 
     Scaffold(
         topBar = {
@@ -134,7 +135,10 @@ fun CivReconciliationScreen(
                         color = MaterialTheme.colorScheme.error
                     )
                 }
-                itemsIndexed(plan.deletions) { idx, item ->
+                itemsIndexed(
+                    items = plan.deletions,
+                    key = { index, item -> "del_${item.existingFlight.id}_$index" }
+                ) { idx, item ->
                     CivDeletionCandidateCard(
                         candidate = item,
                         onToggle = { checked -> onToggleDeletion(idx, checked) }
@@ -148,10 +152,13 @@ fun CivReconciliationScreen(
                         text = "Vinculados ao Diário & Validação (${plan.mergesWithLocalFlights.size})",
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold,
-                        color = SkyPrimary
+                        color = MaterialTheme.colorScheme.secondary
                     )
                 }
-                itemsIndexed(plan.mergesWithLocalFlights) { idx, item ->
+                itemsIndexed(
+                    items = plan.mergesWithLocalFlights,
+                    key = { index, item -> "merge_${item.localFlight.id}_$index" }
+                ) { idx, item ->
                     CivMergeCandidateCard(
                         candidate = item,
                         onToggleImport = { checked -> onToggleMergeImport(idx, checked) },
@@ -175,7 +182,7 @@ fun CivReconciliationScreen(
                             )
                             plan.brandNewCivFlights.take(5).forEach { f ->
                                 Text(
-                                    text = "• ${formatIsoDateBr(f.date)} · ${f.aircraftRegistration} · ${f.originIcao}→${f.destinationIcao} (${FlightTimeCalculator.formatMinutesToHhmm(f.effectiveTotalMinutes())})",
+                                    text = "• ${FlightTimeCalculator.formatIsoDateBr(f.date)} · ${f.aircraftRegistration} · ${f.originIcao}→${f.destinationIcao} (${FlightTimeCalculator.formatMinutesToHhmm(f.effectiveTotalMinutes())})",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -251,6 +258,7 @@ private fun CivDeletionCandidateCard(
     onToggle: (Boolean) -> Unit
 ) {
     val f = candidate.existingFlight
+    val flightColors = LocalFlightColors.current
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(16.dp),
@@ -274,7 +282,7 @@ private fun CivDeletionCandidateCard(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "${formatIsoDateBr(f.date)} · ${f.aircraftRegistration} · ${FlightTimeCalculator.formatMinutesToHhmm(f.effectiveTotalMinutes())} · ${f.roleName}",
+                            text = "${FlightTimeCalculator.formatIsoDateBr(f.date)} · ${f.aircraftRegistration} · ${FlightTimeCalculator.formatMinutesToHhmm(f.effectiveTotalMinutes())} · ${f.roleName}",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -292,7 +300,7 @@ private fun CivDeletionCandidateCard(
                         Icon(
                             Icons.Default.Delete,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
                             modifier = Modifier.size(13.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
@@ -302,7 +310,7 @@ private fun CivDeletionCandidateCard(
                             } else {
                                 "Ausente no XLT"
                             },
-                            color = MaterialTheme.colorScheme.error,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
                             style = MaterialTheme.typography.labelSmall,
                             fontWeight = FontWeight.Bold,
                             maxLines = 1,
@@ -314,12 +322,12 @@ private fun CivDeletionCandidateCard(
             if (candidate.transfersLogbookData) {
                 Surface(
                     shape = RoundedCornerShape(8.dp),
-                    color = EmeraldContainer
+                    color = flightColors.successContainer
                 ) {
                     Text(
                         text = "Dados extras do diário (horários/combustível/linha) serão transferidos para o voo corrigido da CIV.",
                         style = MaterialTheme.typography.labelSmall,
-                        color = EmeraldVerified,
+                        color = flightColors.onSuccessContainer,
                         fontWeight = FontWeight.Medium,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
                     )
@@ -343,6 +351,7 @@ private fun CivMergeCandidateCard(
 ) {
     val xlt = candidate.xltFlight
     val local = candidate.localFlight
+    val flightColors = LocalFlightColors.current
     Card(
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
         shape = RoundedCornerShape(16.dp),
@@ -366,28 +375,19 @@ private fun CivMergeCandidateCard(
                     )
                 }
                 Spacer(modifier = Modifier.width(12.dp))
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (candidate.selectedToMerge) MaterialTheme.colorScheme.secondaryContainer else AmberContainer
-                ) {
-                    Text(
-                        text = when {
-                            !candidate.selectedToMerge -> "Inserir separado"
-                            candidate.fromDeletedCivTransfer -> "Transferir Diário"
-                            else -> "Vincular & Validar"
-                        },
-                        color = if (candidate.selectedToMerge) SkyPrimary else AmberPending,
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
+                StatusPill(
+                    text = when {
+                        !candidate.selectedToMerge -> "Inserir separado"
+                        candidate.fromDeletedCivTransfer -> "Transferir Diário"
+                        else -> "Vincular & Validar"
+                    },
+                    containerColor = if (candidate.selectedToMerge) MaterialTheme.colorScheme.secondaryContainer else flightColors.warningContainer,
+                    contentColor = if (candidate.selectedToMerge) MaterialTheme.colorScheme.onSecondaryContainer else flightColors.onWarningContainer
+                )
             }
 
             Text(
-                text = "${formatIsoDateBr(xlt.date)} · ${xlt.aircraftRegistration} (${xlt.aircraftModel}) · CIV Oficial: ${FlightTimeCalculator.formatMinutesToHhmm(xlt.effectiveTotalMinutes())} · ${xlt.roleName} · ${xlt.landings} pouso(s)",
+                text = "${FlightTimeCalculator.formatIsoDateBr(xlt.date)} · ${xlt.aircraftRegistration} (${xlt.aircraftModel}) · CIV Oficial: ${FlightTimeCalculator.formatMinutesToHhmm(xlt.effectiveTotalMinutes())} · ${xlt.roleName} · ${xlt.landings} pouso(s)",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -403,8 +403,8 @@ private fun CivMergeCandidateCard(
             if (candidate.selectedToMerge) {
                 if (candidate.warnings.isNotEmpty()) {
                     val hasCritical = candidate.warnings.any { it.isCritical }
-                    val bg = if (hasCritical) MaterialTheme.colorScheme.errorContainer else AmberContainer
-                    val fg = if (hasCritical) MaterialTheme.colorScheme.error else AmberPending
+                    val bg = if (hasCritical) MaterialTheme.colorScheme.errorContainer else flightColors.warningContainer
+                    val fg = if (hasCritical) MaterialTheme.colorScheme.onErrorContainer else flightColors.onWarningContainer
                     Card(
                         colors = CardDefaults.cardColors(containerColor = bg),
                         shape = RoundedCornerShape(12.dp),
@@ -435,7 +435,7 @@ private fun CivMergeCandidateCard(
                     }
                 } else {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Check, contentDescription = null, tint = EmeraldVerified, modifier = Modifier.size(15.dp))
+                        Icon(Icons.Default.Check, contentDescription = null, tint = flightColors.success, modifier = Modifier.size(15.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
                             text = if (candidate.fromDeletedCivTransfer) {
@@ -444,7 +444,7 @@ private fun CivMergeCandidateCard(
                                 "Horários e totais do diário conferem com a CIV"
                             },
                             style = MaterialTheme.typography.labelSmall,
-                            color = EmeraldVerified,
+                            color = flightColors.success,
                             fontWeight = FontWeight.SemiBold
                         )
                     }

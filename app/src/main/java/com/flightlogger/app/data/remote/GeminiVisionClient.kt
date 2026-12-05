@@ -7,6 +7,7 @@ import android.graphics.Matrix
 import android.net.Uri
 import android.util.Base64
 import androidx.exifinterface.media.ExifInterface
+import com.flightlogger.app.BuildConfig
 import com.google.gson.Gson
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
@@ -107,7 +108,7 @@ class GeminiVisionClient(
             throw IllegalStateException("Chave da API Gemini não configurada.")
         }
         val base64Jpeg = encodeResizedJpegBase64(imageUri)
-        val cleanModel = model.trim().ifEmpty { "gemini-4-hydrogen" }
+        val cleanModel = model.trim().ifEmpty { BuildConfig.DEFAULT_GEMINI_MODEL }
         val url = "https://generativelanguage.googleapis.com/v1beta/models/$cleanModel:generateContent?key=$apiKey"
 
         val requestPayload = mapOf(
@@ -196,27 +197,30 @@ class GeminiVisionClient(
         var bitmap = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decodeOpts)
             ?: throw IllegalStateException("Falha ao decodificar imagem do diário.")
 
-        bitmap = applyExifOrientation(bitmap, orientation)
+        try {
+            bitmap = applyExifOrientation(bitmap, orientation)
 
-        val largest = max(bitmap.width, bitmap.height)
-        if (largest > 2048) {
-            val scale = 2048f / largest.toFloat()
-            val scaled = Bitmap.createScaledBitmap(
-                bitmap,
-                (bitmap.width * scale).toInt().coerceAtLeast(1),
-                (bitmap.height * scale).toInt().coerceAtLeast(1),
-                true
-            )
-            if (scaled != bitmap) {
-                bitmap.recycle()
-                bitmap = scaled
+            val largest = max(bitmap.width, bitmap.height)
+            if (largest > 2048) {
+                val scale = 2048f / largest.toFloat()
+                val scaled = Bitmap.createScaledBitmap(
+                    bitmap,
+                    (bitmap.width * scale).toInt().coerceAtLeast(1),
+                    (bitmap.height * scale).toInt().coerceAtLeast(1),
+                    true
+                )
+                if (scaled != bitmap) {
+                    bitmap.recycle()
+                    bitmap = scaled
+                }
             }
-        }
 
-        val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
-        bitmap.recycle()
-        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+            val out = ByteArrayOutputStream()
+            bitmap.compress(Bitmap.CompressFormat.JPEG, 88, out)
+            return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            bitmap.recycle()
+        }
     }
 
     private fun applyExifOrientation(bmp: Bitmap, orientation: Int): Bitmap {

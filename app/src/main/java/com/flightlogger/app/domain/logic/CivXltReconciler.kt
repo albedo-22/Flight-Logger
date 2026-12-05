@@ -52,37 +52,13 @@ object CivXltReconciler {
         logbookSource: FlightRecord,
         keepExistingId: Boolean
     ): FlightRecord {
-        fun pickStr(a: String?, b: String?): String? =
-            a?.takeIf { it.isNotBlank() } ?: b?.takeIf { it.isNotBlank() }
-
-        val patch = logbookSource.toLogbookEnrichmentPatch()
-        return civFlight.copy(
+        val mergedPatch = logbookSource.mergeWithIncomingLogbookPatch(civFlight.toLogbookEnrichmentPatch())
+        return civFlight.applyLogbookEnrichmentPatch(mergedPatch).copy(
             id = if (keepExistingId) logbookSource.id else 0L,
             source = FlightSource.CIV_IMPORT,
             isCivRegistered = true,
             isOtherCanacFlight = false,
-            createdAtMillis = if (keepExistingId) logbookSource.createdAtMillis else civFlight.createdAtMillis,
-            engineStartUtc = pickStr(patch.engineStartUtc, civFlight.engineStartUtc),
-            takeoffUtc = pickStr(patch.takeoffUtc, civFlight.takeoffUtc),
-            landingUtc = pickStr(patch.landingUtc, civFlight.landingUtc),
-            engineCutoffUtc = pickStr(patch.engineCutoffUtc, civFlight.engineCutoffUtc),
-            fuelTotal = pickStr(patch.fuelTotal, civFlight.fuelTotal),
-            pob = patch.pob ?: civFlight.pob,
-            cargo = pickStr(patch.cargo, civFlight.cargo),
-            cycles = patch.cycles ?: civFlight.cycles,
-            natureza = pickStr(patch.natureza, civFlight.natureza),
-            pilotCanac = pickStr(patch.pilotCanac, civFlight.pilotCanac),
-            aircraftManufacturer = pickStr(patch.aircraftManufacturer, civFlight.aircraftManufacturer),
-            aircraftSerialNumber = pickStr(patch.aircraftSerialNumber, civFlight.aircraftSerialNumber),
-            aircraftCategory = pickStr(patch.aircraftCategory, civFlight.aircraftCategory),
-            logbookNumber = pickStr(patch.logbookNumber, civFlight.logbookNumber),
-            logbookPageNumber = pickStr(patch.logbookPageNumber, civFlight.logbookPageNumber),
-            logbookLineNumber = patch.logbookLineNumber ?: civFlight.logbookLineNumber,
-            maintenanceNextType = pickStr(patch.maintenanceNextType, civFlight.maintenanceNextType),
-            maintenanceNextAtHours = patch.maintenanceNextAtHours ?: civFlight.maintenanceNextAtHours,
-            maintenanceRemainingHours = patch.maintenanceRemainingHours ?: civFlight.maintenanceRemainingHours,
-            occurrencesNote = pickStr(patch.occurrencesNote, civFlight.occurrencesNote),
-            photoUri = pickStr(patch.photoUri, civFlight.photoUri)
+            createdAtMillis = if (keepExistingId) logbookSource.createdAtMillis else civFlight.createdAtMillis
         )
     }
 

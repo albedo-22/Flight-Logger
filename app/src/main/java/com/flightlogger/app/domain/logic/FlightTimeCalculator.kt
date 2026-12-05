@@ -5,6 +5,8 @@ import com.flightlogger.app.domain.model.DurationOriginFormat
 import com.flightlogger.app.domain.model.DurationValue
 import com.flightlogger.app.domain.model.FlightRule
 import com.flightlogger.app.domain.model.RuleTransition
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 import java.util.Locale
 import kotlin.math.asin
 import kotlin.math.cos
@@ -19,9 +21,17 @@ object FlightTimeCalculator {
 
     private const val MINUTES_PER_DAY = 1440
     private const val EARTH_RADIUS_NM = 3440.0695
+    private val DISPLAY_DATE_TIME_FORMATTER: DateTimeFormatter = DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm")
+
+    fun formatNowBrDateTime(): String = LocalDateTime.now().format(DISPLAY_DATE_TIME_FORMATTER)
+
+    fun formatIsoDateBr(isoDate: String): String {
+        val parts = isoDate.split("-")
+        return if (parts.size == 3) "${parts[2]}/${parts[1]}/${parts[0]}" else isoDate
+    }
 
     fun parseHhmmToMinutes(raw: String?): Int? {
-        val clean = raw?.trim()?.replace("Z", "", ignoreCase = true)?.replace("z", "") ?: return null
+        val clean = raw?.trim()?.replace("Z", "", ignoreCase = true) ?: return null
         if (clean.isEmpty() || clean == "-") return null
         val parts = clean.split(":")
         if (parts.size != 2) return null
@@ -217,8 +227,8 @@ object FlightTimeCalculator {
         takeoffUtc: String?,
         landingUtc: String?
     ): Int? {
-        val orig = originIcao.trim().uppercase()
-        val dest = destinationIcao.trim().uppercase()
+        val orig = originIcao.trim().uppercase(Locale.US)
+        val dest = destinationIcao.trim().uppercase(Locale.US)
         if (orig.isNotEmpty() && orig == dest) return 0
         return durationMinutesUtc(takeoffUtc, landingUtc)
     }

@@ -51,32 +51,44 @@ object AircraftAlertNotificationHelper {
 
         val vorAlerts = alerts.filter { it.isVor }
         if (vorAlerts.isNotEmpty()) {
-            val body = vorAlerts.joinToString("\n") { it.message }
-            val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher_flight)
-                .setContentTitle("Alerta de Check VOR")
-                .setContentText(vorAlerts.first().message)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-                .build()
-            NotificationManagerCompat.from(context).notify(VOR_NOTIFICATION_ID, notif)
+            postAlertGroup(
+                context = context,
+                title = "Alerta de Check VOR",
+                alerts = vorAlerts,
+                notificationId = VOR_NOTIFICATION_ID,
+                pendingIntent = pendingIntent
+            )
         }
 
         val maintAlerts = alerts.filter { !it.isVor }
         if (maintAlerts.isNotEmpty()) {
-            val body = maintAlerts.joinToString("\n") { it.message }
-            val notif = NotificationCompat.Builder(context, CHANNEL_ID)
-                .setSmallIcon(R.drawable.ic_launcher_flight)
-                .setContentTitle("Alerta de Manutenção")
-                .setContentText(maintAlerts.first().message)
-                .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setContentIntent(pendingIntent)
-                .setAutoCancel(true)
-                .build()
-            NotificationManagerCompat.from(context).notify(MAINT_NOTIFICATION_ID, notif)
+            postAlertGroup(
+                context = context,
+                title = "Alerta de Manutenção",
+                alerts = maintAlerts,
+                notificationId = MAINT_NOTIFICATION_ID,
+                pendingIntent = pendingIntent
+            )
         }
+    }
+
+    private fun postAlertGroup(
+        context: Context,
+        title: String,
+        alerts: List<AircraftAlertItem>,
+        notificationId: Int,
+        pendingIntent: PendingIntent
+    ) {
+        val body = alerts.joinToString("\n") { it.message }
+        val notif = NotificationCompat.Builder(context, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_flight)
+            .setContentTitle(title)
+            .setContentText(alerts.first().message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+            .build()
+        NotificationManagerCompat.from(context).notify(notificationId, notif)
     }
 }

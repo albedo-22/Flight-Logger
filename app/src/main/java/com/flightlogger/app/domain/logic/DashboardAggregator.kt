@@ -11,6 +11,8 @@ import java.util.Locale
 
 object DashboardAggregator {
 
+    private class MutableBreakdownAccum(var minutes: Int = 0, var count: Int = 0)
+
     fun aggregate(flights: List<FlightRecord>, filter: DashboardFilter): DashboardSummary {
         // Strictly include only the user's own flights (never other-CANAC flights)
         val userFlights = flights.filter { it.isUserFlight() }
@@ -57,8 +59,8 @@ object DashboardAggregator {
         var totalLandings = 0
         var totalMiles = 0.0
 
-        val modelMinutesMap = linkedMapOf<String, Pair<Int, Int>>() // model -> (mins, count)
-        val roleMinutesMap = linkedMapOf<String, Pair<Int, Int>>() // role -> (mins, count)
+        val modelMinutesMap = linkedMapOf<String, MutableBreakdownAccum>()
+        val roleMinutesMap = linkedMapOf<String, MutableBreakdownAccum>()
 
         for (flight in roleAndModelMatched) {
             if (filter.periodFilter.isEmpty() && effectiveIfrFilter.isEmpty()) {
@@ -82,21 +84,25 @@ object DashboardAggregator {
                 totalMiles += (flight.navigationMiles ?: 0.0)
 
                 val modelKey = flight.aircraftModel.ifBlank { "Outros" }
-                val prevM = modelMinutesMap[modelKey] ?: (0 to 0)
-                modelMinutesMap[modelKey] = (prevM.first + contributedMinutes) to (prevM.second + 1)
+                modelMinutesMap.getOrPut(modelKey) { MutableBreakdownAccum() }.apply {
+                    minutes += contributedMinutes
+                    count++
+                }
 
                 val roleKey = flight.roleName.ifBlank { "Outros" }
-                val prevR = roleMinutesMap[roleKey] ?: (0 to 0)
-                roleMinutesMap[roleKey] = (prevR.first + contributedMinutes) to (prevR.second + 1)
+                roleMinutesMap.getOrPut(roleKey) { MutableBreakdownAccum() }.apply {
+                    minutes += contributedMinutes
+                    count++
+                }
             }
         }
 
         val byModel = modelMinutesMap.entries
-            .map { DashboardBreakdownItem(it.key, it.value.first, it.value.second) }
+            .map { DashboardBreakdownItem(it.key, it.value.minutes, it.value.count) }
             .sortedByDescending { it.minutes }
 
         val byRole = roleMinutesMap.entries
-            .map { DashboardBreakdownItem(it.key, it.value.first, it.value.second) }
+            .map { DashboardBreakdownItem(it.key, it.value.minutes, it.value.count) }
             .sortedByDescending { it.minutes }
 
         return DashboardSummary(
