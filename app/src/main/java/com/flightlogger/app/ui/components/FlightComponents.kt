@@ -1,0 +1,416 @@
+package com.flightlogger.app.ui.components
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.PendingActions
+import androidx.compose.material.icons.filled.Verified
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExposedDropdownMenuBox
+import androidx.compose.material3.ExposedDropdownMenuDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MenuAnchorType
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.flightlogger.app.domain.logic.FlightTimeCalculator
+import com.flightlogger.app.domain.logic.RoleMapper
+import com.flightlogger.app.domain.model.DurationValue
+import com.flightlogger.app.domain.model.FlightRule
+import com.flightlogger.app.domain.model.RuleTransition
+import com.flightlogger.app.ui.theme.LocalFlightColors
+
+@Composable
+fun FlightTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    singleLine: Boolean = true,
+    minLines: Int = 1,
+    maxLines: Int = if (singleLine) 1 else 4,
+    isError: Boolean = false,
+    supportingText: (@Composable () -> Unit)? = null,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = {
+            Text(
+                text = label,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        placeholder = placeholder?.let {
+            {
+                Text(
+                    text = it,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        },
+        singleLine = singleLine,
+        minLines = minLines,
+        maxLines = maxLines,
+        isError = isError,
+        supportingText = supportingText,
+        visualTransformation = visualTransformation,
+        keyboardOptions = keyboardOptions,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+    )
+}
+
+@Composable
+fun FormSectionLabel(title: String, modifier: Modifier = Modifier) {
+    Text(
+        text = title,
+        style = MaterialTheme.typography.labelMedium,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.primary,
+        modifier = modifier.padding(top = 4.dp)
+    )
+}
+
+@Composable
+fun StatusPill(
+    text: String,
+    containerColor: Color,
+    contentColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = containerColor
+    ) {
+        Text(
+            text = text,
+            color = contentColor,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+fun ToggleableDurationChip(
+    label: String,
+    duration: DurationValue,
+    modifier: Modifier = Modifier
+) {
+    var showDecimal by remember(duration) { mutableStateOf(duration.defaultShowsDecimal()) }
+    val display = FlightTimeCalculator.formatDurationDisplay(duration, showDecimal)
+    val suffix = if (showDecimal) "h" else ""
+
+    Surface(
+        modifier = modifier.clickable { showDecimal = !showDecimal },
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Text(
+                text = "$display$suffix",
+                style = MaterialTheme.typography.bodyMedium.copy(
+                    fontFamily = FontFamily.Monospace,
+                    fontWeight = FontWeight.Bold
+                ),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+fun CivStatusBadge(isCivRegistered: Boolean, modifier: Modifier = Modifier) {
+    val flightColors = LocalFlightColors.current
+    val bg = if (isCivRegistered) flightColors.successContainer else flightColors.warningContainer
+    val fg = if (isCivRegistered) flightColors.onSuccessContainer else flightColors.onWarningContainer
+    val icon = if (isCivRegistered) Icons.Default.Verified else Icons.Default.PendingActions
+    val label = if (isCivRegistered) "CIV Cadastrado" else "Pendente CIV"
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(50),
+        color = bg
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = fg, modifier = Modifier.size(14.dp))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = fg,
+                maxLines = 1,
+                softWrap = false
+            )
+            if (isCivRegistered) {
+                Spacer(modifier = Modifier.width(3.dp))
+                Icon(Icons.Default.Lock, contentDescription = null, tint = fg, modifier = Modifier.size(12.dp))
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun RoleDropdownField(
+    selectedRoleName: String,
+    onRoleSelected: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+
+    ExposedDropdownMenuBox(
+        expanded = expanded,
+        onExpandedChange = { expanded = !expanded },
+        modifier = modifier
+    ) {
+        OutlinedTextField(
+            value = selectedRoleName,
+            onValueChange = {},
+            readOnly = true,
+            singleLine = true,
+            label = {
+                Text(
+                    text = "Função a bordo (CIV)",
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .menuAnchor(MenuAnchorType.PrimaryNotEditable)
+        )
+        ExposedDropdownMenu(
+            expanded = expanded,
+            onDismissRequest = { expanded = false }
+        ) {
+            RoleMapper.codeOptions.forEach { (code, name) ->
+                DropdownMenuItem(
+                    text = { Text("$name ($code)") },
+                    onClick = {
+                        onRoleSelected(name)
+                        expanded = false
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun RuleTransitionsEditor(
+    initialRule: FlightRule,
+    transitions: List<RuleTransition>,
+    onInitialRuleChange: (FlightRule) -> Unit,
+    onTransitionsChange: (List<RuleTransition>) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(modifier = modifier.fillMaxWidth()) {
+        Text(
+            text = "Mudanças de Regra (VFR ↔ IFR)",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text("Regra inicial:", style = MaterialTheme.typography.bodySmall)
+            FilterChip(
+                selected = initialRule == FlightRule.VFR,
+                onClick = { onInitialRuleChange(FlightRule.VFR) },
+                label = { Text("VFR") }
+            )
+            FilterChip(
+                selected = initialRule == FlightRule.IFR,
+                onClick = { onInitialRuleChange(FlightRule.IFR) },
+                label = { Text("IFR") }
+            )
+        }
+
+        transitions.forEachIndexed { index, transition ->
+            Spacer(modifier = Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                FlightTextField(
+                    value = transition.timeUtc,
+                    onValueChange = { raw ->
+                        val updated = transitions.toMutableList()
+                        updated[index] = transition.copy(timeUtc = raw)
+                        onTransitionsChange(updated)
+                    },
+                    label = "Hora UTC",
+                    placeholder = "18:16",
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Ascii),
+                    modifier = Modifier.weight(1f)
+                )
+                FilterChip(
+                    selected = transition.toRule == FlightRule.IFR,
+                    onClick = {
+                        val updated = transitions.toMutableList()
+                        val next = if (transition.toRule == FlightRule.IFR) FlightRule.VFR else FlightRule.IFR
+                        updated[index] = transition.copy(toRule = next)
+                        onTransitionsChange(updated)
+                    },
+                    label = {
+                        Text(
+                            text = if (transition.toRule == FlightRule.IFR) "→ IFR" else "→ VFR",
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                )
+                IconButton(
+                    onClick = {
+                        val updated = transitions.toMutableList()
+                        updated.removeAt(index)
+                        onTransitionsChange(updated)
+                    }
+                ) {
+                    Icon(Icons.Default.Delete, contentDescription = "Remover mudança")
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+        OutlinedButton(
+            onClick = {
+                val lastRule = transitions.lastOrNull()?.toRule ?: initialRule
+                val nextRule = if (lastRule == FlightRule.VFR) FlightRule.IFR else FlightRule.VFR
+                onTransitionsChange(transitions + RuleTransition(timeUtc = "", toRule = nextRule))
+            },
+            colors = ButtonDefaults.outlinedButtonColors()
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(6.dp))
+            Text("Adicionar mudança de regra")
+        }
+    }
+}
+
+fun formatMinutesDisplay(minutes: Int, showDecimal: Boolean): String {
+    return if (showDecimal) {
+        "${FlightTimeCalculator.formatDecimal1(FlightTimeCalculator.minutesToDecimal1(minutes))} h"
+    } else {
+        FlightTimeCalculator.formatMinutesToHhmm(minutes)
+    }
+}
+
+@Composable
+fun InfoLine(label: String, value: String, valueColor: Color = MaterialTheme.colorScheme.onSurface) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = valueColor,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun MultilineInfoBlock(label: String, value: String, valueColor: Color = MaterialTheme.colorScheme.onSurface) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall,
+            fontWeight = FontWeight.Medium,
+            color = valueColor
+        )
+    }
+}
