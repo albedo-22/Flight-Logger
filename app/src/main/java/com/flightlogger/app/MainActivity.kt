@@ -14,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -221,7 +222,7 @@ fun FlightLoggerRoot(vm: MainViewModel = viewModel()) {
     }
 
     val galleryLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.GetContent()
+        contract = ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
             vm.analyzeLogbookPhoto(uri)
@@ -532,12 +533,14 @@ fun FlightLoggerRoot(vm: MainViewModel = viewModel()) {
                 )
                 ListItem(
                     headlineContent = { Text("Escolher foto da galeria") },
-                    supportingContent = { Text("Selecionar foto existente do diário de bordo") },
+                    supportingContent = { Text("Selecionar foto da galeria ou Google Fotos") },
                     leadingContent = { Icon(Icons.Default.PhotoLibrary, contentDescription = null) },
                     colors = menuItemColors,
                     modifier = Modifier.clickable {
                         showFabMenu = false
-                        galleryLauncher.launch("image/*")
+                        galleryLauncher.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
                     }
                 )
                 ListItem(
