@@ -72,9 +72,45 @@ class DomainLogicTest {
 
         val calc51 = FlightTimeCalculator.calculatedDuration(51)
         assertEquals(51, calc51.minutes)
-        assertEquals(0.9, calc51.originalDecimal ?: -1.0, 0.001)
+        assertEquals(0.8, calc51.originalDecimal ?: -1.0, 0.001)
         assertEquals("00:51", FlightTimeCalculator.formatDurationDisplay(calc51, showDecimal = false))
-        assertEquals("0.9", FlightTimeCalculator.formatDurationDisplay(calc51, showDecimal = true))
+        assertEquals("0.8", FlightTimeCalculator.formatDurationDisplay(calc51, showDecimal = true))
+    }
+
+    @Test
+    fun minutesToDecimal1UsesAviationHalfDownTenthsTableAndIgnoresStaleCachedDecimal() {
+        // 2:03 (123 min) -> 2.0H; 2:04 (124 min) -> 2.1H
+        assertEquals(2.0, FlightTimeCalculator.minutesToDecimal1(123), 0.0001)
+        assertEquals(2.1, FlightTimeCalculator.minutesToDecimal1(124), 0.0001)
+
+        // All boundary values across 0..60 minutes
+        val expectedBoundaries = listOf(
+            0 to 0.0, 3 to 0.0,
+            4 to 0.1, 9 to 0.1,
+            10 to 0.2, 15 to 0.2,
+            16 to 0.3, 21 to 0.3,
+            22 to 0.4, 27 to 0.4,
+            28 to 0.5, 33 to 0.5,
+            34 to 0.6, 39 to 0.6,
+            40 to 0.7, 45 to 0.7,
+            46 to 0.8, 51 to 0.8,
+            52 to 0.9, 57 to 0.9,
+            58 to 1.0, 60 to 1.0
+        )
+        for ((mins, expected) in expectedBoundaries) {
+            assertEquals("minutes=$mins", expected, FlightTimeCalculator.minutesToDecimal1(mins), 0.0001)
+        }
+
+        // Stale originalDecimal on CALCULATED / HHMM must be ignored in favor of dynamic rounding
+        val staleCalculated = DurationValue(123, 2.1, DurationOriginFormat.CALCULATED)
+        assertEquals("2.0", FlightTimeCalculator.formatDurationDisplay(staleCalculated, showDecimal = true))
+
+        val staleHhmm = DurationValue(123, 2.1, DurationOriginFormat.HHMM)
+        assertEquals("2.0", FlightTimeCalculator.formatDurationDisplay(staleHhmm, showDecimal = true))
+
+        // Explicit DECIMAL written in logbook must still preserve its originalDecimal
+        val explicitLogbookDecimal = DurationValue(123, 2.1, DurationOriginFormat.DECIMAL)
+        assertEquals("2.1", FlightTimeCalculator.formatDurationDisplay(explicitLogbookDecimal, showDecimal = true))
     }
 
     @Test
@@ -117,7 +153,7 @@ class DomainLogicTest {
         val takeoffMin = FlightTimeCalculator.durationMinutesUtc(takeoffInterval.first, takeoffInterval.second)!!
         val takeoffDur = FlightTimeCalculator.calculatedDuration(takeoffMin)
         assertEquals(51, takeoffDur.minutes)
-        assertEquals(0.9, takeoffDur.originalDecimal ?: -1.0, 0.001)
+        assertEquals(0.8, takeoffDur.originalDecimal ?: -1.0, 0.001)
     }
 
     @Test

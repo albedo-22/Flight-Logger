@@ -6,7 +6,9 @@ import com.flightlogger.app.domain.logic.ExtractedWrittenTotals
 import com.flightlogger.app.domain.logic.FlightTimeCalculator
 import com.flightlogger.app.domain.logic.LogbookValidationEngine
 import com.flightlogger.app.domain.logic.OccurrenceResolver
+import com.flightlogger.app.domain.logic.PhotoFieldDiff
 import com.flightlogger.app.domain.logic.PhotoMatchAction
+import com.flightlogger.app.domain.logic.ReviewField
 import com.flightlogger.app.domain.logic.RoleMapper
 import com.flightlogger.app.domain.logic.ValidationWarning
 import com.flightlogger.app.domain.model.AppSettings
@@ -28,6 +30,7 @@ data class ReviewFlightCandidate(
     val record: FlightRecord,
     val action: PhotoMatchAction = PhotoMatchAction.INSERT_NEW,
     val matchedCivFlight: FlightRecord? = null,
+    val matchedExistingFlight: FlightRecord? = null,
     val alternativeCivCandidates: List<FlightRecord> = emptyList(),
     val enrichmentPatch: LogbookEnrichmentPatch = LogbookEnrichmentPatch(),
     val isDuplicate: Boolean = false,
@@ -37,6 +40,7 @@ data class ReviewFlightCandidate(
     val deceaLookupNote: String? = null,
     val writtenTotals: ExtractedWrittenTotals? = null,
     val validationWarnings: List<ValidationWarning> = emptyList(),
+    val fieldDiffs: List<PhotoFieldDiff> = emptyList(),
     val isFetchingDecea: Boolean = false
 )
 
@@ -44,6 +48,7 @@ data class ProcessedLogbookPage(
     val pageHeader: ExtractedLogbookPage,
     val candidates: List<ReviewFlightCandidate>,
     val otherCanacCount: Int,
+    val hiddenDuplicateCount: Int = 0,
     val detectedVorCheck: ReviewVorCheckDraft? = null
 )
 
@@ -53,7 +58,8 @@ class LogbookPageProcessor(
     private data class DraftLine(
         val lineNumber: Int,
         val draftRecord: FlightRecord,
-        val writtenTotals: ExtractedWrittenTotals
+        val writtenTotals: ExtractedWrittenTotals,
+        val hasExplicitLandings: Boolean
     )
 
     suspend fun processExtractedPage(
@@ -98,7 +104,6 @@ class LogbookPageProcessor(
             )
         }
         val draftLines = mutableListOf<DraftLine>()
-        var otherCanacCount = 0
 
         page.voos.forEachIndexed { idx, line ->
             val picDigits = line.picCanac?.filter { it.isDigit() }.orEmpty()
@@ -108,10 +113,6 @@ class LogbookPageProcessor(
                 userCanac.isBlank() -> true
                 picDigits.isEmpty() && sicDigits.isEmpty() -> crewRoleByCanac.containsKey(userCanac)
                 else -> picDigits == userCanac || sicDigits == userCanac
-            }
-
-            if (!matchesUserCanac) {
-                otherCanacCount++
             }
 
             val isoDate = normalizeLogbookDate(line.data)
@@ -215,7 +216,8 @@ class LogbookPageProcessor(
                 DraftLine(
                     lineNumber = lineNumber,
                     draftRecord = draftRecord,
-                    writtenTotals = writtenTotals
+                    writtenTotals = writtenTotals,
+                    hasExplicitLandings = line.pousos != null
                 )
             )
         }
@@ -223,18 +225,22 @@ class LogbookPageProcessor(
         // 2. Match 1-to-1 against existing CIV / logbook records
         val matches = DuplicateDetector.matchPhotoFlights(
             candidates = draftLines.map { it.draftRecord },
-            existingFlights = existingFlights
+            existingFlights = existingFlights,
+            writtenTotalsList = draftLines.map { it.writtenTotals },
+            explicitLandingsList = draftLines.map { it.hasExplicitLandings }
         )
+        val hiddenDuplicateCount = matches.count { it.action == PhotoMatchAction.SKIP_DUPLICATE }
 
-        // 3. Enrich NEW lines with DECEA sunrise/sunset + NM; for ENRICH_CIV skip DECEA (CIV fields stay immutable)
-        val candidates = draftLines.mapIndexed { i, draftItem ->
+        // 3. Enrich NEW/UPDATE lines with DECEA sunrise/sunset + NM; for ENRICH_CIV skip DECEA (CIV fields stay immutable); omit SKIP_DUPLICATE
+        val candidates = draftLines.mapIndexedNotNull { i, draftItem ->
             val match = matches[i]
             val baseRecord = draftItem.draftRecord
 
             when (match.action) {
+                PhotoMatchAction.SKIP_DUPLICATE -> null
                 PhotoMatchAction.ENRICH_CIV -> {
                     val civFlight = match.matchedFlight!!
-                    val patch = civFlight.mergeWithIncomingLogbookPatch(baseRecord.toLogbookEnrichmentPatch())
+                    val patch = civFlight.applyIncomingPhotoLogbookPatch(baseRecord.toLogbookEnrichmentPatch())
                     val warnings = LogbookValidationEngine.validateAgainstCiv(
                         civFlight = civFlight,
                         patch = patch,
@@ -245,35 +251,82 @@ class LogbookPageProcessor(
                         record = baseRecord,
                         action = PhotoMatchAction.ENRICH_CIV,
                         matchedCivFlight = civFlight,
+                        matchedExistingFlight = civFlight,
                         alternativeCivCandidates = match.alternativeCivCandidates,
                         enrichmentPatch = patch,
                         isDuplicate = false,
                         selectedForImport = true,
                         writtenTotals = draftItem.writtenTotals,
-                        validationWarnings = warnings
+                        validationWarnings = warnings,
+                        fieldDiffs = match.fieldDiffs
                     )
                 }
-                PhotoMatchAction.SKIP_DUPLICATE -> {
+                PhotoMatchAction.UPDATE_EXISTING -> {
+                    val existing = match.matchedFlight!!
                     val completedRecord = buildNewFlightRecordWithDecea(
                         baseRecord = baseRecord,
                         writtenTotals = draftItem.writtenTotals,
                         settings = settings,
-                        lookupDecea = false
+                        lookupDecea = !baseRecord.isOtherCanacFlight
+                    )
+                    val built = completedRecord.record
+                    val clocksChanged = match.fieldDiffs.any {
+                        it.reviewField in setOf(
+                            ReviewField.ENGINE_START_UTC,
+                            ReviewField.TAKEOFF_UTC,
+                            ReviewField.LANDING_UTC,
+                            ReviewField.ENGINE_CUTOFF_UTC
+                        )
+                    }
+                    val mergedPatch = existing.applyIncomingPhotoLogbookPatch(baseRecord.toLogbookEnrichmentPatch())
+                    val mergedRecord = existing.applyLogbookEnrichmentPatch(mergedPatch).copy(
+                        id = existing.id,
+                        source = existing.source,
+                        isCivRegistered = false,
+                        createdAtMillis = existing.createdAtMillis,
+                        aircraftModel = baseRecord.aircraftModel.takeIf { it.isNotBlank() } ?: existing.aircraftModel,
+                        roleName = baseRecord.roleName.takeIf { it.isNotBlank() } ?: existing.roleName,
+                        landings = if (draftItem.hasExplicitLandings) baseRecord.landings else existing.landings,
+                        observations = baseRecord.observations?.takeIf { it.isNotBlank() } ?: existing.observations,
+                        isOtherCanacFlight = baseRecord.isOtherCanacFlight,
+                        totalDuration = if (clocksChanged || draftItem.writtenTotals.total != null) built.totalDuration else existing.totalDuration,
+                        dayDuration = if (clocksChanged || draftItem.writtenTotals.diurno != null) built.dayDuration else existing.dayDuration,
+                        nightDuration = if (clocksChanged || draftItem.writtenTotals.noturno != null) built.nightDuration else existing.nightDuration,
+                        vfrDuration = if (clocksChanged || draftItem.writtenTotals.vfr != null) built.vfrDuration else existing.vfrDuration,
+                        ifrRealDuration = if (clocksChanged || draftItem.writtenTotals.ifrReal != null) built.ifrRealDuration else existing.ifrRealDuration,
+                        ifrHoodDuration = if (draftItem.writtenTotals.ifrSobCapota != null) built.ifrHoodDuration else existing.ifrHoodDuration,
+                        navigationDuration = if (clocksChanged) built.navigationDuration else existing.navigationDuration,
+                        navigationMiles = existing.navigationMiles ?: built.navigationMiles,
+                        initialRule = if (clocksChanged || draftItem.writtenTotals.vfr != null || draftItem.writtenTotals.ifrReal != null) {
+                            built.initialRule
+                        } else {
+                            existing.initialRule
+                        }
+                    )
+                    val warnings = LogbookValidationEngine.validateNewFlight(
+                        record = mergedRecord,
+                        calculationBase = settings.calculationBase,
+                        deceaOriginSunriseUtc = completedRecord.sunriseUtc,
+                        deceaDestSunsetUtc = completedRecord.sunsetUtc,
+                        geminiAlertNote = draftItem.writtenTotals.geminiAlertNote,
+                        geminiAlertFields = draftItem.writtenTotals.geminiAlertFields
                     )
                     ReviewFlightCandidate(
                         lineNumber = draftItem.lineNumber,
-                        record = completedRecord.record,
-                        action = PhotoMatchAction.SKIP_DUPLICATE,
-                        matchedCivFlight = match.matchedFlight,
+                        record = mergedRecord,
+                        action = PhotoMatchAction.UPDATE_EXISTING,
+                        matchedCivFlight = null,
+                        matchedExistingFlight = existing,
                         alternativeCivCandidates = match.alternativeCivCandidates,
-                        enrichmentPatch = baseRecord.toLogbookEnrichmentPatch(),
-                        isDuplicate = true,
-                        selectedForImport = false,
+                        enrichmentPatch = mergedRecord.toLogbookEnrichmentPatch(),
+                        isDuplicate = false,
+                        selectedForImport = true,
                         deceaOriginSunriseUtc = completedRecord.sunriseUtc,
                         deceaDestSunsetUtc = completedRecord.sunsetUtc,
                         deceaLookupNote = completedRecord.note,
                         writtenTotals = draftItem.writtenTotals,
-                        validationWarnings = emptyList()
+                        validationWarnings = warnings,
+                        fieldDiffs = match.fieldDiffs
                     )
                 }
                 PhotoMatchAction.INSERT_NEW -> {
@@ -296,6 +349,7 @@ class LogbookPageProcessor(
                         record = completedRecord.record,
                         action = PhotoMatchAction.INSERT_NEW,
                         matchedCivFlight = null,
+                        matchedExistingFlight = null,
                         alternativeCivCandidates = match.alternativeCivCandidates,
                         enrichmentPatch = baseRecord.toLogbookEnrichmentPatch(),
                         isDuplicate = false,
@@ -315,7 +369,8 @@ class LogbookPageProcessor(
         return ProcessedLogbookPage(
             pageHeader = page,
             candidates = candidates,
-            otherCanacCount = otherCanacCount,
+            otherCanacCount = candidates.count { it.record.isOtherCanacFlight },
+            hiddenDuplicateCount = hiddenDuplicateCount,
             detectedVorCheck = detectedVorCheck
         )
     }

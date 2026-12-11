@@ -61,6 +61,8 @@ import com.flightlogger.app.data.remote.ReviewFlightCandidate
 import com.flightlogger.app.data.remote.ReviewVorCheckDraft
 import com.flightlogger.app.domain.logic.AircraftHealthEvaluator
 import com.flightlogger.app.domain.logic.FlightTimeCalculator
+import com.flightlogger.app.domain.logic.PhotoFieldDiff
+import com.flightlogger.app.domain.logic.PhotoFieldDiffKind
 import com.flightlogger.app.domain.logic.PhotoMatchAction
 import com.flightlogger.app.domain.logic.ReviewField
 import com.flightlogger.app.domain.logic.ValidationWarning
@@ -223,6 +225,12 @@ fun FlightReviewScreen(
                                             "${state.otherCanacCount} linha(s) (fora das suas horas)"
                                         )
                                     }
+                                    if (state.hiddenDuplicateCount > 0) {
+                                        InfoLine(
+                                            "Já no log (sem alterações)",
+                                            "${state.hiddenDuplicateCount} linha(s) oculta(s)"
+                                        )
+                                    }
                                     header.ocorrenciasAplicadas?.takeIf { it.isNotBlank() }?.let {
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
@@ -263,13 +271,21 @@ fun FlightReviewScreen(
                             Card(modifier = Modifier.fillMaxWidth()) {
                                 Column(modifier = Modifier.padding(16.dp)) {
                                     Text(
-                                        text = "Nenhum voo encontrado nesta foto.",
+                                        text = if (state.hiddenDuplicateCount > 0) {
+                                            "Todos os voos desta foto já estão no log."
+                                        } else {
+                                            "Nenhum voo encontrado nesta foto."
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = "Verifique se a página do diário de bordo está legível e bem enquadrada.",
+                                        text = if (state.hiddenDuplicateCount > 0) {
+                                            "${state.hiddenDuplicateCount} linha(s) identificada(s), todas já cadastradas sem campos diferentes ou complementares."
+                                        } else {
+                                            "Verifique se a página do diário de bordo está legível e bem enquadrada."
+                                        },
                                         style = MaterialTheme.typography.bodySmall
                                     )
                                 }
@@ -298,6 +314,9 @@ fun FlightReviewScreen(
                                     onUpdate = { onUpdateCandidate(index, it) },
                                     onLinkToCiv = { civFlight ->
                                         onChangeCandidateAction(index, PhotoMatchAction.ENRICH_CIV, civFlight)
+                                    },
+                                    onSwitchToNewFlight = {
+                                        onChangeCandidateAction(index, PhotoMatchAction.INSERT_NEW, null)
                                     }
                                 )
                             }
@@ -475,10 +494,11 @@ private fun EnrichCivCandidateCard(
                         style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace),
                         fontWeight = FontWeight.Bold
                     )
+                    val hasDifferentFields = candidate.fieldDiffs.any { it.kind == PhotoFieldDiffKind.DIFFERENT }
                     StatusPill(
-                        text = "Complementar CIV",
-                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                        text = if (hasDifferentFields) "Atualizar CIV" else "Complementar CIV",
+                        containerColor = if (hasDifferentFields) flightColors.warningContainer else MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = if (hasDifferentFields) flightColors.onWarningContainer else MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
             }
@@ -560,6 +580,12 @@ private fun EnrichCivCandidateCard(
                     "Horários e totais conferem com a CIV"
                 } else null
             )
+
+            if ((!civ.hasMissingLogbookData() || candidate.fieldDiffs.any { it.kind == PhotoFieldDiffKind.DIFFERENT }) &&
+                candidate.fieldDiffs.isNotEmpty()
+            ) {
+                FieldDiffsBanner(diffs = candidate.fieldDiffs)
+            }
 
             Text(
                 text = "Apenas campos faltantes do Diário de Bordo:",
@@ -760,7 +786,8 @@ private fun NewFlightCandidateCard(
     candidate: ReviewFlightCandidate,
     isManual: Boolean,
     onUpdate: (ReviewFlightCandidate) -> Unit,
-    onLinkToCiv: (FlightRecord) -> Unit
+    onLinkToCiv: (FlightRecord) -> Unit,
+    onSwitchToNewFlight: () -> Unit = {}
 ) {
     val rec = candidate.record
     val flightColors = LocalFlightColors.current
@@ -823,7 +850,14 @@ private fun NewFlightCandidateCard(
                         style = MaterialTheme.typography.titleSmall.copy(fontFamily = FontFamily.Monospace),
                         fontWeight = FontWeight.Bold
                     )
-                    if (candidate.action == PhotoMatchAction.SKIP_DUPLICATE || candidate.isDuplicate) {
+                    if (candidate.action == PhotoMatchAction.UPDATE_EXISTING && candidate.matchedExistingFlight != null) {
+                        val hasDifferent = candidate.fieldDiffs.any { it.kind == PhotoFieldDiffKind.DIFFERENT }
+                        StatusPill(
+                            text = "Atualizar voo do log",
+                            containerColor = if (hasDifferent) flightColors.warningContainer else MaterialTheme.colorScheme.secondaryContainer,
+                            contentColor = if (hasDifferent) flightColors.onWarningContainer else MaterialTheme.colorScheme.onSecondaryContainer
+                        )
+                    } else if (candidate.action == PhotoMatchAction.SKIP_DUPLICATE || candidate.isDuplicate) {
                         StatusPill(
                             text = "Já completo no log",
                             containerColor = flightColors.warningContainer,
@@ -893,7 +927,19 @@ private fun NewFlightCandidateCard(
                 }
             }
 
-            if (!isManual && candidate.action == PhotoMatchAction.INSERT_NEW) {
+            if (!isManual && candidate.action == PhotoMatchAction.UPDATE_EXISTING && candidate.matchedExistingFlight != null) {
+                FieldDiffsBanner(diffs = candidate.fieldDiffs)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onSwitchToNewFlight) {
+                        Text("Inserir como novo voo")
+                    }
+                }
+            }
+
+            if (!isManual && (candidate.action == PhotoMatchAction.INSERT_NEW || candidate.action == PhotoMatchAction.UPDATE_EXISTING)) {
                 ValidationWarningsBanner(
                     warnings = candidate.validationWarnings,
                     okMessage = if (rec.hasLogbookClockTimes()) "Horários e totalizadores consistentes" else null
@@ -1258,6 +1304,50 @@ private fun NewFlightCandidateCard(
                 singleLine = false,
                 modifier = Modifier.fillMaxWidth()
             )
+        }
+    }
+}
+
+@Composable
+private fun FieldDiffsBanner(diffs: List<PhotoFieldDiff>) {
+    if (diffs.isEmpty()) return
+    val flightColors = LocalFlightColors.current
+    val hasDifferent = diffs.any { it.kind == PhotoFieldDiffKind.DIFFERENT }
+    val containerColor = if (hasDifferent) flightColors.warningContainer else MaterialTheme.colorScheme.secondaryContainer
+    val contentColor = if (hasDifferent) flightColors.onWarningContainer else MaterialTheme.colorScheme.onSecondaryContainer
+
+    Card(
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        shape = RoundedCornerShape(12.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(10.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Text(
+                text = if (hasDifferent) {
+                    "Campos diferentes ou complementares detectados:"
+                } else {
+                    "Campos complementares detectados:"
+                },
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.Bold,
+                color = contentColor
+            )
+            diffs.forEach { diff ->
+                val lineText = when (diff.kind) {
+                    PhotoFieldDiffKind.COMPLEMENTARY ->
+                        "• ${diff.fieldLabel}: ${diff.incomingValue} (complementar)"
+                    PhotoFieldDiffKind.DIFFERENT ->
+                        "• ${diff.fieldLabel}: log \"${diff.existingValue.orEmpty()}\" → foto \"${diff.incomingValue}\""
+                }
+                Text(
+                    text = lineText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = contentColor
+                )
+            }
         }
     }
 }

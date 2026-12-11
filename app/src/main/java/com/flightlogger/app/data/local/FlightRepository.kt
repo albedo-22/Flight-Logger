@@ -396,16 +396,24 @@ class FlightRepository(
         _flights.value = readAllFlightsInternal()
     }
 
+    data class ReviewApplyResult(
+        val insertedCount: Int,
+        val enrichedCount: Int,
+        val updatedCount: Int
+    )
+
     suspend fun applyReviewActions(
         toInsert: List<FlightRecord>,
-        toEnrich: List<Pair<Long, LogbookEnrichmentPatch>>
-    ): Pair<Int, Int> = withContext(Dispatchers.IO) {
+        toEnrich: List<Pair<Long, LogbookEnrichmentPatch>>,
+        toUpdate: List<FlightRecord> = emptyList()
+    ): ReviewApplyResult = withContext(Dispatchers.IO) {
         if (toInsert.isNotEmpty() && _settings.value.canac.isBlank()) {
             throw IllegalStateException("Configure seu CANAC antes de inserir voos.")
         }
         val db = dbHelper.writableDatabase
         var insertedCount = 0
         var enrichedCount = 0
+        var updatedCount = 0
         db.beginTransaction()
         try {
             for (record in toInsert) {
@@ -425,12 +433,30 @@ class FlightRepository(
                 )
                 if (rows > 0) enrichedCount++
             }
+            for (record in toUpdate) {
+                val existing = getFlightByIdInternal(db, record.id) ?: continue
+                if (existing.isCivRegistered) continue
+                val normalized = record.copy(
+                    aircraftRegistrationNormalized = DuplicateDetector.normalizeRegistration(record.aircraftRegistration)
+                )
+                val rows = db.update(
+                    FlightDatabaseHelper.TABLE_FLIGHTS,
+                    toContentValues(normalized),
+                    "id = ?",
+                    arrayOf(existing.id.toString())
+                )
+                if (rows > 0) updatedCount++
+            }
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
         _flights.value = readAllFlightsInternal()
-        insertedCount to enrichedCount
+        ReviewApplyResult(
+            insertedCount = insertedCount,
+            enrichedCount = enrichedCount,
+            updatedCount = updatedCount
+        )
     }
 
     private fun toEnrichmentContentValues(patch: LogbookEnrichmentPatch): ContentValues =

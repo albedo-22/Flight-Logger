@@ -73,7 +73,7 @@ class CivEnrichmentTest {
             totalMinutes = 133,
             engineStart = "17:52",
             engineCutoff = "20:05"
-        )
+        ).copy(fuelTotal = "306L", pob = 1)
 
         val matches = DuplicateDetector.matchPhotoFlights(
             candidates = listOf(
@@ -197,5 +197,220 @@ class CivEnrichmentTest {
             engineCutoffUtc = merged.engineCutoffUtc
         )
         assertFalse(afterEnrich.hasMissingLogbookData())
+    }
+
+    @Test
+    fun clockedCivFlightDetectsComplementaryAndDifferentLogbookFields() {
+        val clockedCiv = civFlight(
+            id = 50L,
+            origin = "SITA",
+            dest = "SI9J",
+            totalMinutes = 38,
+            engineStart = "16:47",
+            engineCutoff = "17:25"
+        ).copy(
+            takeoffUtc = "16:57",
+            landingUtc = "17:23",
+            fuelTotal = "300L",
+            pob = 1
+        )
+
+        val photoWithComplementary = photoCandidate(
+            origin = "SITA",
+            dest = "SI9J",
+            totalDecimal = 0.6,
+            engineStart = "16:47",
+            engineCutoff = "17:25",
+            fuel = "300L",
+            pob = 1
+        ).copy(
+            takeoffUtc = "16:57",
+            landingUtc = "17:23",
+            occurrencesNote = "Pouso com vento de través"
+        )
+
+        val compMatch = DuplicateDetector.matchPhotoFlights(
+            candidates = listOf(photoWithComplementary),
+            existingFlights = listOf(clockedCiv)
+        ).single()
+        assertEquals(PhotoMatchAction.ENRICH_CIV, compMatch.action)
+        assertEquals(1, compMatch.fieldDiffs.size)
+        assertEquals(PhotoFieldDiffKind.COMPLEMENTARY, compMatch.fieldDiffs.single().kind)
+        assertEquals("Ocorrência(s)", compMatch.fieldDiffs.single().fieldLabel)
+
+        val photoWithDifferent = photoCandidate(
+            origin = "SITA",
+            dest = "SI9J",
+            totalDecimal = 0.6,
+            engineStart = "16:47",
+            engineCutoff = "17:25",
+            fuel = "306L",
+            pob = 1
+        ).copy(
+            takeoffUtc = "16:57",
+            landingUtc = "17:22"
+        )
+
+        val diffMatch = DuplicateDetector.matchPhotoFlights(
+            candidates = listOf(photoWithDifferent),
+            existingFlights = listOf(clockedCiv)
+        ).single()
+        assertEquals(PhotoMatchAction.ENRICH_CIV, diffMatch.action)
+        assertTrue(diffMatch.fieldDiffs.all { it.kind == PhotoFieldDiffKind.DIFFERENT })
+        assertEquals(setOf("Pouso", "Combustível"), diffMatch.fieldDiffs.map { it.fieldLabel }.toSet())
+    }
+
+    @Test
+    fun existingNonCivFlightSkipsWhenIdenticalAndUpdatesOnComplementaryOrDifferentFields() {
+        val existingNonCiv = FlightRecord(
+            id = 60L,
+            source = FlightSource.LOGBOOK_PHOTO,
+            isCivRegistered = false,
+            date = "2026-11-30",
+            aircraftRegistration = "PR-AIM",
+            aircraftRegistrationNormalized = "PRAIM",
+            aircraftModel = "SR22",
+            originIcao = "SITA",
+            destinationIcao = "SI9J",
+            engineStartUtc = "16:47",
+            takeoffUtc = "16:57",
+            landingUtc = "17:23",
+            engineCutoffUtc = "17:25",
+            dayDuration = DurationValue(38, 0.6, DurationOriginFormat.DECIMAL),
+            vfrDuration = DurationValue(38, 0.6, DurationOriginFormat.DECIMAL),
+            totalDuration = DurationValue(38, 0.6, DurationOriginFormat.DECIMAL),
+            roleName = "Piloto em Comando",
+            landings = 1,
+            fuelTotal = "306L",
+            pob = 1
+        )
+
+        val writtenIdentical = ExtractedWrittenTotals(
+            diurno = FlightTimeCalculator.parseDurationText("0.6"),
+            vfr = FlightTimeCalculator.parseDurationText("0.6"),
+            total = FlightTimeCalculator.parseDurationText("0.6")
+        )
+
+        val identicalPhoto = photoCandidate(
+            origin = "SITA",
+            dest = "SI9J",
+            totalDecimal = 0.6,
+            engineStart = "16:47",
+            engineCutoff = "17:25",
+            fuel = "306 L", // whitespace normalized
+            pob = 1
+        ).copy(
+            takeoffUtc = "16:57",
+            landingUtc = "17:23"
+        )
+
+        val identicalMatch = DuplicateDetector.matchPhotoFlights(
+            candidates = listOf(identicalPhoto),
+            existingFlights = listOf(existingNonCiv),
+            writtenTotalsList = listOf(writtenIdentical),
+            explicitLandingsList = listOf(true)
+        ).single()
+        assertEquals(PhotoMatchAction.SKIP_DUPLICATE, identicalMatch.action)
+        assertTrue(identicalMatch.fieldDiffs.isEmpty())
+
+        val complementaryPhoto = identicalPhoto.copy(cargo = "15kg")
+        val compMatch = DuplicateDetector.matchPhotoFlights(
+            candidates = listOf(complementaryPhoto),
+            existingFlights = listOf(existingNonCiv),
+            writtenTotalsList = listOf(writtenIdentical),
+            explicitLandingsList = listOf(true)
+        ).single()
+        assertEquals(PhotoMatchAction.UPDATE_EXISTING, compMatch.action)
+        assertEquals(PhotoFieldDiffKind.COMPLEMENTARY, compMatch.fieldDiffs.single().kind)
+        assertEquals("Carga", compMatch.fieldDiffs.single().fieldLabel)
+
+        val differentPhoto = identicalPhoto.copy(
+            landingUtc = "17:24",
+            fuelTotal = "310L",
+            landings = 2,
+            observations = "Voo local"
+        )
+        val writtenChanged = ExtractedWrittenTotals(
+            diurno = FlightTimeCalculator.parseDurationText("0.7"),
+            vfr = FlightTimeCalculator.parseDurationText("0.6"),
+            total = FlightTimeCalculator.parseDurationText("0.6")
+        )
+        val diffMatch = DuplicateDetector.matchPhotoFlights(
+            candidates = listOf(differentPhoto),
+            existingFlights = listOf(existingNonCiv),
+            writtenTotalsList = listOf(writtenChanged),
+            explicitLandingsList = listOf(true)
+        ).single()
+        assertEquals(PhotoMatchAction.UPDATE_EXISTING, diffMatch.action)
+        val labels = diffMatch.fieldDiffs.map { it.fieldLabel }.toSet()
+        assertEquals(setOf("Pouso", "Combustível", "Pousos", "Observação", "Diurno"), labels)
+    }
+
+    @Test
+    fun otherCanacFlightSkipsWhenIdenticalAndUpdatesWhenOccurrenceAdded() {
+        val existingOther = FlightRecord(
+            id = 70L,
+            source = FlightSource.LOGBOOK_PHOTO,
+            isCivRegistered = false,
+            isOtherCanacFlight = true,
+            date = "2026-11-30",
+            aircraftRegistration = "PR-AIM",
+            aircraftRegistrationNormalized = "PRAIM",
+            aircraftModel = "SR22",
+            originIcao = "SITA",
+            destinationIcao = "SI9J",
+            engineStartUtc = "10:00",
+            engineCutoffUtc = "11:00",
+            totalDuration = DurationValue(60, 1.0, DurationOriginFormat.DECIMAL),
+            roleName = "Piloto em Comando",
+            landings = 1
+        )
+
+        val incomingSame = photoCandidate(
+            origin = "SITA",
+            dest = "SI9J",
+            totalDecimal = 1.0,
+            engineStart = "10:00",
+            engineCutoff = "11:00",
+            fuel = null,
+            pob = null
+        ).copy(isOtherCanacFlight = true)
+
+        val sameMatch = DuplicateDetector.matchPhotoFlights(
+            candidates = listOf(incomingSame),
+            existingFlights = listOf(existingOther)
+        ).single()
+        assertEquals(PhotoMatchAction.SKIP_DUPLICATE, sameMatch.action)
+
+        val incomingWithOccurrence = incomingSame.copy(occurrencesNote = "Check de rotina")
+        val updatedMatch = DuplicateDetector.matchPhotoFlights(
+            candidates = listOf(incomingWithOccurrence),
+            existingFlights = listOf(existingOther)
+        ).single()
+        assertEquals(PhotoMatchAction.UPDATE_EXISTING, updatedMatch.action)
+        assertEquals("Ocorrência(s)", updatedMatch.fieldDiffs.single().fieldLabel)
+        assertEquals(PhotoFieldDiffKind.COMPLEMENTARY, updatedMatch.fieldDiffs.single().kind)
+    }
+
+    @Test
+    fun applyIncomingPhotoLogbookPatchUpdatesNonBlankAndPreservesExistingWhenBlank() {
+        val existing = civFlight(id = 80L).copy(
+            fuelTotal = "280L",
+            pob = 2,
+            cargo = "10kg"
+        )
+        val incoming = LogbookEnrichmentPatch(
+            engineStartUtc = "16:47",
+            engineCutoffUtc = "17:25",
+            fuelTotal = "306L",
+            pob = null,
+            cargo = "  "
+        )
+        val applied = existing.applyIncomingPhotoLogbookPatch(incoming)
+        assertEquals("306L", applied.fuelTotal)
+        assertEquals(2, applied.pob)
+        assertEquals("10kg", applied.cargo)
+        assertEquals("16:47", applied.engineStartUtc)
+        assertEquals("17:25", applied.engineCutoffUtc)
     }
 }

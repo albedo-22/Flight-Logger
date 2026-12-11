@@ -68,6 +68,7 @@ sealed class ReviewUiState {
         val pageHeader: ExtractedLogbookPage?,
         val candidates: List<ReviewFlightCandidate>,
         val otherCanacCount: Int,
+        val hiddenDuplicateCount: Int = 0,
         val isManualEntry: Boolean,
         val detectedVorCheck: ReviewVorCheckDraft? = null
     ) : ReviewUiState()
@@ -250,6 +251,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     pageHeader = processed.pageHeader,
                     candidates = processed.candidates,
                     otherCanacCount = processed.otherCanacCount,
+                    hiddenDuplicateCount = processed.hiddenDuplicateCount,
                     isManualEntry = false,
                     detectedVorCheck = processed.detectedVorCheck
                 )
@@ -424,7 +426,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     LogbookValidationEngine.validateAgainstCiv(civ, cand.enrichmentPatch, cand.writtenTotals)
                 } else emptyList()
             }
-            PhotoMatchAction.INSERT_NEW -> {
+            PhotoMatchAction.INSERT_NEW, PhotoMatchAction.UPDATE_EXISTING -> {
                 LogbookValidationEngine.validateNewFlight(
                     record = cand.record,
                     calculationBase = settings.value.calculationBase,
@@ -600,7 +602,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cand.copy(
                     action = PhotoMatchAction.ENRICH_CIV,
                     matchedCivFlight = civ,
-                    enrichmentPatch = civ.mergeWithIncomingLogbookPatch(cand.record.toLogbookEnrichmentPatch()),
+                    matchedExistingFlight = civ,
+                    enrichmentPatch = civ.applyIncomingPhotoLogbookPatch(cand.record.toLogbookEnrichmentPatch()),
+                    fieldDiffs = DuplicateDetector.detectFieldDiffs(civ, cand.record, cand.writtenTotals),
                     selectedForImport = true
                 )
             }
@@ -608,6 +612,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cand.copy(
                     action = PhotoMatchAction.INSERT_NEW,
                     matchedCivFlight = null,
+                    matchedExistingFlight = null,
+                    fieldDiffs = emptyList(),
+                    record = cand.record.copy(id = 0L),
+                    selectedForImport = true
+                )
+            }
+            PhotoMatchAction.UPDATE_EXISTING -> {
+                val target = targetCivFlight ?: return
+                cand.copy(
+                    action = PhotoMatchAction.UPDATE_EXISTING,
+                    matchedCivFlight = null,
+                    matchedExistingFlight = target,
                     selectedForImport = true
                 )
             }
@@ -637,16 +653,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val toEnrich = selected
             .filter { it.action == PhotoMatchAction.ENRICH_CIV && it.matchedCivFlight != null }
             .map { it.matchedCivFlight!!.id to it.enrichmentPatch }
+        val toUpdate = selected
+            .filter { it.action == PhotoMatchAction.UPDATE_EXISTING && it.matchedExistingFlight != null }
+            .map { it.record.copy(id = it.matchedExistingFlight!!.id) }
         val toInsert = selected
-            .filter { it.action != PhotoMatchAction.ENRICH_CIV }
-            .map { it.record }
+            .filter { it.action == PhotoMatchAction.INSERT_NEW }
+            .map { it.record.copy(id = 0L) }
 
         viewModelScope.launch {
             try {
-                val (insertedCount, enrichedCount) = if (toInsert.isNotEmpty() || toEnrich.isNotEmpty()) {
-                    repository.applyReviewActions(toInsert, toEnrich)
+                val applyResult = if (toInsert.isNotEmpty() || toEnrich.isNotEmpty() || toUpdate.isNotEmpty()) {
+                    repository.applyReviewActions(toInsert, toEnrich, toUpdate)
                 } else {
-                    0 to 0
+                    com.flightlogger.app.data.local.FlightRepository.ReviewApplyResult(0, 0, 0)
                 }
                 if (vorDraft != null) {
                     val expDate = AircraftHealthEvaluator.computeVorExpirationDate(vorDraft.record.checkDate)
@@ -656,8 +675,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 cancelReviewDeceaJobs()
                 _reviewState.value = ReviewUiState.Idle
                 _snackbarMessage.value = buildList {
-                    if (enrichedCount > 0) add("$enrichedCount voo(s) da CIV complementado(s)")
-                    if (insertedCount > 0) add("$insertedCount voo(s) novo(s) salvo(s)")
+                    if (applyResult.enrichedCount > 0) add("${applyResult.enrichedCount} voo(s) da CIV complementado(s)")
+                    if (applyResult.updatedCount > 0) add("${applyResult.updatedCount} voo(s) do log atualizado(s)")
+                    if (applyResult.insertedCount > 0) add("${applyResult.insertedCount} voo(s) novo(s) salvo(s)")
                     if (vorDraft != null) add("Check VOR registrado")
                 }.joinToString(" · ").ifEmpty { "Alterações salvas." }
                 onDone()

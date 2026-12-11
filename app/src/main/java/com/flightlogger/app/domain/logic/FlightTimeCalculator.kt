@@ -94,7 +94,7 @@ object FlightTimeCalculator {
 
     fun minutesToDecimal1(minutes: Int?): Double {
         val m = (minutes ?: 0).coerceAtLeast(0)
-        return round1(m / 60.0)
+        return ((m.toLong() + 2L) / 6L) / 10.0
     }
 
     fun decimalToMinutes(decimalHours: Double): Int {
@@ -109,7 +109,11 @@ object FlightTimeCalculator {
     fun formatDurationDisplay(value: DurationValue, showDecimal: Boolean): String {
         if (value.isEmpty) return "00:00".takeIf { !showDecimal } ?: "0.0"
         return if (showDecimal) {
-            val dec = value.originalDecimal ?: minutesToDecimal1(value.minutes)
+            val dec = if (value.hasLogbookDecimal()) {
+                value.originalDecimal
+            } else {
+                value.minutes?.let { minutesToDecimal1(it) } ?: value.originalDecimal
+            }
             formatDecimal1(dec)
         } else {
             val mins = value.minutes ?: value.originalDecimal?.let { decimalToMinutes(it) } ?: 0

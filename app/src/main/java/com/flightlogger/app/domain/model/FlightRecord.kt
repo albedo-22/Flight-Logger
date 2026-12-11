@@ -201,6 +201,35 @@ data class FlightRecord(
         )
     }
 
+    fun applyIncomingPhotoLogbookPatch(incoming: LogbookEnrichmentPatch): LogbookEnrichmentPatch {
+        fun pickIncomingOrExisting(existing: String?, candidate: String?): String? =
+            candidate?.takeIf { it.isNotBlank() } ?: existing?.takeIf { it.isNotBlank() }
+
+        return LogbookEnrichmentPatch(
+            engineStartUtc = pickIncomingOrExisting(engineStartUtc, incoming.engineStartUtc),
+            takeoffUtc = pickIncomingOrExisting(takeoffUtc, incoming.takeoffUtc),
+            landingUtc = pickIncomingOrExisting(landingUtc, incoming.landingUtc),
+            engineCutoffUtc = pickIncomingOrExisting(engineCutoffUtc, incoming.engineCutoffUtc),
+            fuelTotal = pickIncomingOrExisting(fuelTotal, incoming.fuelTotal),
+            pob = incoming.pob ?: pob,
+            cargo = pickIncomingOrExisting(cargo, incoming.cargo),
+            cycles = incoming.cycles ?: cycles,
+            natureza = pickIncomingOrExisting(natureza, incoming.natureza),
+            pilotCanac = pickIncomingOrExisting(pilotCanac, incoming.pilotCanac),
+            aircraftManufacturer = pickIncomingOrExisting(aircraftManufacturer, incoming.aircraftManufacturer),
+            aircraftSerialNumber = pickIncomingOrExisting(aircraftSerialNumber, incoming.aircraftSerialNumber),
+            aircraftCategory = pickIncomingOrExisting(aircraftCategory, incoming.aircraftCategory),
+            logbookNumber = pickIncomingOrExisting(logbookNumber, incoming.logbookNumber),
+            logbookPageNumber = pickIncomingOrExisting(logbookPageNumber, incoming.logbookPageNumber),
+            logbookLineNumber = incoming.logbookLineNumber ?: logbookLineNumber,
+            maintenanceNextType = pickIncomingOrExisting(maintenanceNextType, incoming.maintenanceNextType),
+            maintenanceNextAtHours = incoming.maintenanceNextAtHours ?: maintenanceNextAtHours,
+            maintenanceRemainingHours = incoming.maintenanceRemainingHours ?: maintenanceRemainingHours,
+            occurrencesNote = pickIncomingOrExisting(occurrencesNote, incoming.occurrencesNote),
+            photoUri = photoUri?.takeIf { it.isNotBlank() } ?: incoming.photoUri?.takeIf { it.isNotBlank() }
+        )
+    }
+
     fun effectiveTotalMinutes(): Int {
         if (isSimulatorOnly()) return 0
         val day = dayDuration.minutes ?: 0
