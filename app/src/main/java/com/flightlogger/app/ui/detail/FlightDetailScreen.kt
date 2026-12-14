@@ -188,6 +188,20 @@ fun FlightDetailScreen(
                     }
                 }
 
+                if (flight.isNonCountedGroundInstructor()) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "Função Instrutor de Voo em Solo (V2): conforme a IS 61-001 da ANAC, este registro não é contabilizado nas suas horas totais de voo no Dashboard (assim como no SACI).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
+                }
+
                 // Header Summary
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),

@@ -15,7 +15,9 @@ object DashboardAggregator {
 
     fun aggregate(flights: List<FlightRecord>, filter: DashboardFilter): DashboardSummary {
         // Strictly include only the user's own flights (never other-CANAC flights)
-        val userFlights = flights.filter { it.isUserFlight() }
+        // and exclude non-counted ground instructor supervision (V2 - Instrutor de Voo em Solo),
+        // matching ANAC SACI / IS 61-001 flight-hour totals.
+        val userFlights = flights.filter { it.isUserFlight() && !it.isNonCountedGroundInstructor() }
 
         // Defensive guard: enforce mutual exclusivity between Period (Day/Night) and IFR (Real/Hood)
         val effectiveIfrFilter = if (filter.periodFilter.isNotEmpty()) emptySet() else filter.ifrFilter

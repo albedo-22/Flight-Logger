@@ -1,5 +1,7 @@
 package com.flightlogger.app.domain.model
 
+import com.flightlogger.app.domain.logic.RoleMapper
+
 enum class FlightSource {
     CIV_IMPORT,
     LOGBOOK_PHOTO,
@@ -115,6 +117,9 @@ data class FlightRecord(
         (simulatorDuration.minutes ?: 0) > 0 &&
             (dayDuration.minutes ?: 0) == 0 &&
             (nightDuration.minutes ?: 0) == 0
+
+    fun isNonCountedGroundInstructor(): Boolean =
+        RoleMapper.isGroundInstructorRole(roleName)
 
     fun isUserFlight(): Boolean = source == FlightSource.CIV_IMPORT || !isOtherCanacFlight
 

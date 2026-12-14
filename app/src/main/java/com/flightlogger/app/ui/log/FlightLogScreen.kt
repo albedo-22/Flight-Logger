@@ -320,11 +320,18 @@ private fun FlightLogCard(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
+            val isGroundInstructor = flight.isNonCountedGroundInstructor()
+            val roleDisplay = if (isGroundInstructor) {
+                "${flight.roleName} · Não computado nas horas"
+            } else {
+                flight.roleName
+            }
             Text(
-                text = flight.roleName,
+                text = roleDisplay,
                 style = MaterialTheme.typography.bodySmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.secondary
+                color = if (isGroundInstructor) MaterialTheme.colorScheme.onSurfaceVariant
+                else MaterialTheme.colorScheme.secondary
             )
 
             if (flight.engineStartUtc != null || flight.takeoffUtc != null) {

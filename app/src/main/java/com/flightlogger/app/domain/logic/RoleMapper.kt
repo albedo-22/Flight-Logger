@@ -1,8 +1,12 @@
 package com.flightlogger.app.domain.logic
 
+import java.text.Normalizer
 import java.util.Locale
 
 object RoleMapper {
+    private val DIACRITICS_REGEX = Regex("\\p{InCombiningDiacriticalMarks}+")
+    private val WHITESPACE_REGEX = Regex("\\s+")
+
     private val codeToCivName: Map<String, String> = mapOf(
         "P1" to "Piloto em Comando",
         "I1" to "Piloto em Instrução",
@@ -34,5 +38,22 @@ object RoleMapper {
 
         codeToCivName.values.firstOrNull { it.equals(raw, ignoreCase = true) }?.let { return it }
         return raw
+    }
+
+    /**
+     * Returns true when [codeOrName] corresponds to "Instrutor de Voo em Solo" (code V2),
+     * which per ANAC IS 61-001 is ground supervision of a solo flight and does not count
+     * toward flight-hour totals in SACI.
+     */
+    fun isGroundInstructorRole(codeOrName: String?): Boolean {
+        val raw = codeOrName?.trim().orEmpty()
+        if (raw.isEmpty()) return false
+        val resolved = toCivRoleName(raw)
+        val normalized = Normalizer.normalize(resolved, Normalizer.Form.NFD)
+            .replace(DIACRITICS_REGEX, "")
+            .lowercase(Locale.US)
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+        return normalized == "instrutor de voo em solo"
     }
 }

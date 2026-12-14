@@ -11,6 +11,7 @@ import com.flightlogger.app.domain.model.IfrFilterType
 import com.flightlogger.app.domain.model.PeriodFilterType
 import com.flightlogger.app.domain.model.RuleTransition
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -424,6 +425,123 @@ class DomainLogicTest {
                 )
             )
             assertEquals(47 * 60 + 53, picIfrReal.totalMinutes)
+        }
+    }
+
+    @Test
+    fun roleMapperDetectsGroundInstructorRoleVariants() {
+        assertTrue(RoleMapper.isGroundInstructorRole("Instrutor de Voo em Solo"))
+        assertTrue(RoleMapper.isGroundInstructorRole("Instrutor de voo em solo"))
+        assertTrue(RoleMapper.isGroundInstructorRole("Instrutor de Vôo em Solo"))
+        assertTrue(RoleMapper.isGroundInstructorRole("V2"))
+        assertTrue(RoleMapper.isGroundInstructorRole("v2 - Instrutor de Voo em Solo"))
+
+        assertFalse(RoleMapper.isGroundInstructorRole("Piloto em instrução solo"))
+        assertFalse(RoleMapper.isGroundInstructorRole("Instrutor de Voo"))
+        assertFalse(RoleMapper.isGroundInstructorRole("Instrutor de Voo - Observador"))
+        assertFalse(RoleMapper.isGroundInstructorRole("Piloto em Comando"))
+        assertFalse(RoleMapper.isGroundInstructorRole(""))
+        assertFalse(RoleMapper.isGroundInstructorRole(null))
+    }
+
+    @Test
+    fun dashboardAggregatorExcludesGroundInstructorFromTotalsWhilePreservingRecordDuration() {
+        val picFlight = FlightRecord(
+            source = FlightSource.CIV_IMPORT,
+            isCivRegistered = true,
+            date = "2026-10-01",
+            aircraftRegistration = "PRFAO",
+            aircraftRegistrationNormalized = "PRFAO",
+            aircraftModel = "150F",
+            originIcao = "SDPW",
+            destinationIcao = "SDPW",
+            dayDuration = DurationValue(90, null, DurationOriginFormat.HHMM),
+            ifrRealDuration = DurationValue(30, null, DurationOriginFormat.HHMM),
+            totalDuration = DurationValue(90, null, DurationOriginFormat.HHMM),
+            roleName = "Piloto em Comando",
+            landings = 1,
+            navigationMiles = 50.0
+        )
+        val studentSoloFlight = picFlight.copy(
+            roleName = "Piloto em instrução solo",
+            dayDuration = DurationValue(45, null, DurationOriginFormat.HHMM),
+            ifrRealDuration = DurationValue(0, null, DurationOriginFormat.HHMM),
+            totalDuration = DurationValue(45, null, DurationOriginFormat.HHMM),
+            landings = 2,
+            navigationMiles = 20.0
+        )
+        val airborneInstructorFlight = picFlight.copy(
+            roleName = "Instrutor de Voo",
+            dayDuration = DurationValue(30, null, DurationOriginFormat.HHMM),
+            ifrRealDuration = DurationValue(15, null, DurationOriginFormat.HHMM),
+            totalDuration = DurationValue(30, null, DurationOriginFormat.HHMM),
+            landings = 1,
+            navigationMiles = 10.0
+        )
+        val groundInstructorFlight = picFlight.copy(
+            aircraftRegistration = "PRV2X",
+            aircraftRegistrationNormalized = "PRV2X",
+            aircraftModel = "152",
+            dayDuration = DurationValue(60, null, DurationOriginFormat.HHMM),
+            ifrRealDuration = DurationValue(60, null, DurationOriginFormat.HHMM),
+            totalDuration = DurationValue(60, null, DurationOriginFormat.HHMM),
+            roleName = "Instrutor de Voo em Solo",
+            landings = 2,
+            navigationMiles = 99.0
+        )
+
+        assertTrue(groundInstructorFlight.isNonCountedGroundInstructor())
+        assertEquals(60, groundInstructorFlight.effectiveTotalMinutes())
+
+        val flights = listOf(
+            picFlight,
+            studentSoloFlight,
+            airborneInstructorFlight,
+            groundInstructorFlight
+        )
+
+        val summary = DashboardAggregator.aggregate(flights, DashboardFilter())
+        assertEquals(165, summary.totalMinutes)
+        assertEquals(3, summary.flightCount)
+        assertEquals(4, summary.totalLandings)
+        assertEquals(80.0, summary.totalNavigationMiles, 0.001)
+        assertFalse(summary.availableRoles.contains("Instrutor de Voo em Solo"))
+        assertFalse(summary.byRole.any { it.label == "Instrutor de Voo em Solo" })
+        assertFalse(summary.byModel.any { it.label == "152" })
+        assertTrue(summary.availableRoles.contains("Piloto em instrução solo"))
+        assertTrue(summary.availableRoles.contains("Instrutor de Voo"))
+
+        val daySummary = DashboardAggregator.aggregate(
+            flights,
+            DashboardFilter(periodFilter = setOf(PeriodFilterType.DAY))
+        )
+        assertEquals(165, daySummary.totalMinutes)
+        assertEquals(3, daySummary.flightCount)
+
+        val ifrSummary = DashboardAggregator.aggregate(
+            flights,
+            DashboardFilter(ifrFilter = setOf(IfrFilterType.IFR_REAL))
+        )
+        assertEquals(45, ifrSummary.totalMinutes)
+        assertEquals(2, ifrSummary.flightCount)
+    }
+
+    @Test
+    fun xltParserAndDashboardMatchSaciTotalsWhenGroundInstructorPresentOnHost() {
+        val realFile = File(
+            "C:\\Users\\Leonardo\\.gemini\\antigravity\\brain\\1ea86af3-be16-4014-bfa2-e0c1aee68ac9\\.user_uploaded\\media_1797246288445_df70df56.xls"
+        )
+        if (realFile.exists()) {
+            val res = AnacCivXltParser.parse(realFile.readBytes())
+            assertEquals(322, res.records.size)
+            assertEquals(7, res.ignoredByStatusCount)
+
+            val summary = DashboardAggregator.aggregate(res.records, DashboardFilter())
+            assertEquals(422 * 60 + 1, summary.totalMinutes)
+            assertEquals(39 * 60, summary.totalSimulatorMinutes)
+            assertEquals(317, summary.flightCount)
+            assertFalse(summary.availableRoles.contains("Instrutor de Voo em Solo"))
+            assertFalse(summary.byRole.any { it.label == "Instrutor de Voo em Solo" })
         }
     }
 }
